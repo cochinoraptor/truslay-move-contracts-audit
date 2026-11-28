@@ -21,7 +21,7 @@ The Sui blockchain — and the smart contracts in this repository — is used **
 | Layer / component | Where it runs | Relationship to Sui | Audit scope |
 |---|---|---|---|
 | Layers 1–6 (policy evaluation, action blocking) | Local SDK, TypeScript/JavaScript | None. No RPC and no blockchain call in the decision path | **Out of scope** |
-| Layer 7 — Anchor | Sui, through the modules in this repository | Records local ledger roots and approvals immutably | **In scope — the two modules only** |
+| Layer 7 — Anchor | Sui, written by the payment/ledger path | Anchors local ledger roots; the modules in this repository contribute the immutable identity and approval records that path writes | **In scope — the two modules only** |
 | Layer 8 — Trust Core state | Sui (`Agent`, `SpendingPolicy` objects) | Identity and spending limits consumed by the payment path | **In scope — the two modules only** |
 | USDC settlement (`Coin<USDC>` movement) | Sui, executed by the payment/wallet flow | Moves the coin the policy approved | **Out of scope** (no coin code in this package) |
 | Console, API, deployment (Next.js, Cloudflare, Dokploy) | Off-chain infrastructure | Reads chain data; never decides policy | **Out of scope** |
@@ -32,7 +32,7 @@ Three clarifications, so the auditor does not have to ask for them:
 
 - **This repository contains no SDK code.** There is no TypeScript, JavaScript, Next.js, package manifest, `node_modules/`, build output or deployment configuration in it — only the two Move modules, the Move manifest, the Move unit tests and Markdown documentation. Nothing here calls the SDK, and the SDK does not link against anything here.
 - **The modules never touch a coin.** Neither module imports `sui::coin`, holds a balance, splits or transfers USDC. They record and bound *approvals*; the `Coin<USDC>` movement happens in the settlement path outside this package. That is why the policy cannot prove that a payment occurred (§7).
-- **Where the two halves meet.** The on-chain approval is the record the anchored ledger and the payment path rely on; the local SDK's evaluation is what blocks the action in the local-first flow. They are independent today: nothing on-chain proves the local decision ran, and no on-chain state is required for it to run. Testing that boundary is legitimately in scope, even though the SDK itself is not.
+- **Where the two halves meet.** The on-chain approval is the record the anchored ledger and the payment path rely on; the local SDK's evaluation is what blocks the action in the local-first flow. They are independent today: nothing on-chain proves the local decision ran, and no on-chain state is required for it to run. Note also that these two modules expose no Merkle-root or anchoring primitive: the anchor write is performed by the payment/ledger path that submits transactions against them. Testing that boundary is legitimately in scope, even though the SDK itself is not.
 
 ---
 
