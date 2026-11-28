@@ -18,6 +18,8 @@ Neither module ever holds, mints, splits or transfers a `Coin`. Together they fo
 
 The two modules do **not** call each other in this version. `spending_policy` stores a 32-byte `ID` that is meant to refer to an `Agent`, and compares it against an `ID` supplied by the caller. It never imports `agent_identity`, never loads an `Agent` object, and therefore never reads the `active` flag. §3 documents this precisely, because it is the single most important structural fact in the package.
 
+**Audit scope.** This document describes the two modules in `sources/` and nothing else. Truslay's local SDK (Layers 1–6) evaluates policies deterministically without contacting Sui and is explicitly out of scope; the full boundary statement is in `BUSINESS_LOGIC.md` §0. No SDK function, service or configuration is documented here, and none is required to understand the modules.
+
 **Reading order:** §1 and §2 are per-module references; §3 covers the interaction; §4–§8 cover invariants, authorization, capabilities, cost and upgradeability; §9–§11 cover dependencies, build and a worked example; §12 lists observations; §13 records verification and tests.
 
 ---
@@ -804,6 +806,20 @@ sui = "0x2"
 
 The test modules additionally use `sui::test_scenario` and `sui::clock`'s `#[test_only]` helpers; these are available from the same dependency and need no `[dev-dependencies]` entry.
 
+### 9.1 Sui core objects and types the modules interact with
+
+| Sui item | How it appears in the code | Where | Notes |
+|---|---|---|---|
+| `TxContext` | `&mut TxContext` in constructors, `&TxContext` in mutators | both modules | Source of the transaction `sender` and of new `UID`s. `evaluate_transfer` accepts `_ctx` but never reads it (§12, item 10). |
+| `UID` | private field `id` | `Agent.id`, `SpendingPolicy.id` | Created with `object::new(ctx)` and never removed, so both objects live forever. |
+| `ID` | copied 32-byte identifier | `SpendingPolicy.agent_id`, event fields | A value, not a reference to the object it names (§3.3). |
+| `Clock` (system object `0x6`) | `&Clock` | `create_policy`, `evaluate_transfer` | Shared immutable object; read with `clock::timestamp_ms`. No mutable or consumable handle exists, which is why the parameter can only be `&Clock`. |
+| Events | `event::emit` | both modules | Five event structs, all `has copy, drop`. Emitted payloads are public and permanent. |
+| `transfer::public_transfer` | function call | both constructors | Legal because both structs carry `store` (§6.2, §8). |
+| `Coin<USDC>` | **not referenced** | — | No module imports `sui::coin`. No coin is held, split, joined or transferred: USDC movement belongs to the settlement path outside this package (§12, item 2). |
+| `UpgradeCap` | **not referenced** | — | Nothing in the package reads or constrains it (§8). |
+| `Table` / dynamic fields | **not used** | — | All state lives in the two structs; the allowlist is a plain `vector` (§7). |
+
 ---
 
 ## 10. Move Version and Build
@@ -933,4 +949,4 @@ sui move test
 
 ---
 
-*Document version 3.0 — adds state invariants (§4), access-control matrix (§5), capability/hot-potato model (§6), gas limits (§7), upgradeability (§8) and a verification record (§13); private helpers now have subsections. Prepared for HackenProof Contract No. 23112026/01.*
+*Document version 3.1 — adds the audit-scope statement (§0) and the Sui core object interaction table (§9.1). Prepared for HackenProof Contract No. 23112026/01.*

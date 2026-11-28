@@ -5,6 +5,37 @@
 
 ---
 
+## 0. System Boundaries & Sui Integration
+
+**Mandatory reading before §1.** This section defines what is on-chain, what is not, and therefore what this audit covers.
+
+Truslay's architecture is split into two halves: a **local SDK (Layers 1–6)** and an **on-chain Trust Core (Layers 7–8)**.
+
+The local SDK evaluates policies and blocks actions deterministically **without connecting to the Sui blockchain**. Its decision path contains no RPC client: the layer that decides whether an action is permitted is local, synchronous and fail-closed.
+
+The Sui blockchain — and the smart contracts in this repository — is used **only** for:
+
+1. **Layer 7 (Anchor):** immutably recording the local ledger roots.
+2. **Sponsored transactions:** executing gasless USDC payments and managing agent identity via zkLogin, where the network fee is paid by Truslay's sponsor account instead of the user.
+
+| Layer / component | Where it runs | Relationship to Sui | Audit scope |
+|---|---|---|---|
+| Layers 1–6 (policy evaluation, action blocking) | Local SDK, TypeScript/JavaScript | None. No RPC and no blockchain call in the decision path | **Out of scope** |
+| Layer 7 — Anchor | Sui, through the modules in this repository | Records local ledger roots and approvals immutably | **In scope — the two modules only** |
+| Layer 8 — Trust Core state | Sui (`Agent`, `SpendingPolicy` objects) | Identity and spending limits consumed by the payment path | **In scope — the two modules only** |
+| USDC settlement (`Coin<USDC>` movement) | Sui, executed by the payment/wallet flow | Moves the coin the policy approved | **Out of scope** (no coin code in this package) |
+| Console, API, deployment (Next.js, Cloudflare, Dokploy) | Off-chain infrastructure | Reads chain data; never decides policy | **Out of scope** |
+
+**Therefore, this audit scope is strictly limited to the on-chain logic of `spending_policy.move` and `agent_identity.move`. The local SDK logic is out of scope.**
+
+Three clarifications, so the auditor does not have to ask for them:
+
+- **This repository contains no SDK code.** There is no TypeScript, JavaScript, Next.js, package manifest, `node_modules/`, build output or deployment configuration in it — only the two Move modules, the Move manifest, the Move unit tests and Markdown documentation. Nothing here calls the SDK, and the SDK does not link against anything here.
+- **The modules never touch a coin.** Neither module imports `sui::coin`, holds a balance, splits or transfers USDC. They record and bound *approvals*; the `Coin<USDC>` movement happens in the settlement path outside this package. That is why the policy cannot prove that a payment occurred (§7).
+- **Where the two halves meet.** The on-chain approval is the record the anchored ledger and the payment path rely on; the local SDK's evaluation is what blocks the action in the local-first flow. They are independent today: nothing on-chain proves the local decision ran, and no on-chain state is required for it to run. Testing that boundary is legitimately in scope, even though the SDK itself is not.
+
+---
+
 ## 1. What the system does, in one paragraph
 
 Truslay lets a company give an AI agent permission to pay for things — API calls, subscriptions, services — without handing the agent a company credit card with no limits. Two on-chain records make that possible: an **agent identity** ("this is the agent, and it is allowed to act") and a **spending policy** ("this agent may spend up to X per payment and Y per day, and only to these recipients"). The company owns both records. The agent cannot change them, and neither can anyone else.
@@ -97,10 +128,10 @@ The studio adds the three freelancers to the list. A fourth freelancer joins the
 
 The SDK is the agent's side of the conversation. It does not contain the rules; it asks the contracts.
 
-1. The agent's request (payee, amount) is assembled by the SDK.
-2. The SDK submits the request to the spending policy on-chain, signed by the agent's key.
-3. If the policy refuses, the SDK surfaces the refusal to the agent and no payment is attempted.
-4. If the policy approves, the SDK proceeds with the payment through the agent's wallet, and reports the outcome (including the approval record) back to the Truslay console.
+1. The agent's request (payee, amount) is assembled locally, in Layers 1–6.
+2. The policy is evaluated locally and deterministically. A refusal surfaces to the agent immediately, with no network call and no payment attempted.
+3. If the request passes locally, the payment path executes it as a sponsored USDC transaction, and the approval is recorded against the policy on-chain as Layer 7 evidence (§0). That approval transaction must be signed by the wallet that owns the policy — see §7.
+4. The outcome (including the approval record) is reported back to the Truslay console.
 
 From the company's point of view, the console shows: which agents exist, which are active, what each policy allows, how much has been spent today, and every payee on each list. The console reads this from the public blockchain record; it cannot change it — only the company's own wallet can.
 
@@ -190,4 +221,4 @@ None of this is hidden in the code: the contracts are minimal, and every gap abo
 
 ---
 
-*Document version 1.1 — adds platform integration (zkLogin, gas sponsorship, USDC, HITL) and an explicit "what this version does not do" section. Prepared for HackenProof Contract No. 23112026/01.*
+*Document version 1.2 — adds the mandatory System Boundaries & Sui Integration section (§0). Prepared for HackenProof Contract No. 23112026/01.*

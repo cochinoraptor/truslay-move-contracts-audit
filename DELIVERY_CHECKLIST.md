@@ -6,7 +6,7 @@
 **Repository:** `github.com/cochinoraptor/truslay-move-contracts-audit`
 **Baseline code commit:** `b1b8496` — *Initial commit: Truslay Move contracts for audit*
 **Package:** `truslay_contracts` — Sui Move 2024
-**Documentation revision:** 3.0 (QA pass of 2026-11-28; see §6)
+**Documentation revision:** 3.1 (QA pass of 2026-11-28 plus strict scope isolation; see §3.3 and §6)
 
 ---
 
@@ -20,6 +20,7 @@
 - [x] **No secrets or hardcoded credentials** — no keys, tokens, mnemonics, endpoints or private RPC URLs anywhere in the tree. The only credential-shaped field is `Agent.api_key_hash`, which stores a hash by design; the raw key never goes on-chain
 - [x] **No undocumented external dependencies** — only the Sui framework and the Move standard library (`std::vector`, `sui::clock`, `sui::event`, `sui::object`, `sui::transfer`, `sui::tx_context`). No oracles, no off-chain services, no third-party packages
 - [x] **Clean repository** — no uncommitted changes at hand-off (`git status` clean, `main` in sync with `origin/main`)
+- [x] **Repository scope isolation (Move only)** — `git ls-files` returns exactly 9 paths: 2 Move modules, 2 Move test modules, `Move.toml` and 4 Markdown documents. No TypeScript, JavaScript, TSX/JSX, JSON manifest, lockfile, YAML, HTML, CSS, `node_modules/`, `src/`, `public/` or build output anywhere in the tree (§3.3)
 - [ ] **Internal findings register** — `AUDIT_FINDINGS_INTERNAL.md` exists for the client's remediation backlog. **Not part of the auditor submission** (§4); excluded so the review stays independent
 
 ---
@@ -79,6 +80,24 @@ sui move test
 
 If a test fails to compile, the failure will point at the Sui framework API version in use (`test_scenario`, `clock::create_for_testing`, `clock::set_for_testing`, `clock::destroy_for_testing`, `#[expected_failure(arithmetic_error)]`), not at the contracts, which are delivered exactly as audited. Please report any such failure to the client so the test files can be corrected; the audit scope is the two source modules.
 
+### 3.3 Repository content audit (scope isolation)
+
+Every path in the repository, checked against the delivery scope. The sanity check is one question: *is there any file here that is not `.move`, `.toml`, `.md`, or a Move test?*
+
+| Path | Type | Scope |
+|---|---|---|
+| `sources/spending_policy.move` | Move module | **In scope** |
+| `sources/agent_identity.move` | Move module | **In scope** |
+| `Move.toml` | Move manifest | In scope (build configuration) |
+| `tests/spending_policy_tests.move` | Move test module | Supporting evidence, not audited |
+| `tests/agent_identity_tests.move` | Move test module | Supporting evidence, not audited |
+| `SPECIFICATION.md` | Markdown | Documentation |
+| `BUSINESS_LOGIC.md` | Markdown | Documentation (includes the scope statement, §0) |
+| `DELIVERY_CHECKLIST.md` | Markdown | Documentation |
+| `AUDIT_FINDINGS_INTERNAL.md` | Markdown | Documentation — internal, exclude from the hand-off bundle (§4) |
+
+**Answer to the sanity check: no.** There is no file outside those categories, and no directory other than `sources/` and `tests/`. Nothing was deleted in this pass because nothing extraneous was ever present: the repository has been Move-only since `b1b8496`, and the rest of the Truslay platform (local SDK, console, infrastructure) lives in separate repositories that this tree does not reference by path.
+
 ---
 
 ## 4. Scope boundary
@@ -134,4 +153,4 @@ Four phases, executed against the repository as delivered. No `.move` file was m
 
 ---
 
-*Document version 1.1 — adds the code-immutability hashes (§3.1) and the QA pass record (§6).*
+*Document version 1.2 — adds the repository content audit (§3.3) and the scope-isolation check (§1).*
