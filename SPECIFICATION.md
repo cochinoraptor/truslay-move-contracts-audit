@@ -19,6 +19,14 @@
 
 The package is deliberately stateless with respect to funds: it never holds, mints, splits or transfers a `Coin`. It is a policy oracle plus accounting ledger that the integrating transaction is expected to consult before submitting a payment, and it emits events (`AgentRegistered`, `AgentRevoked`, `PolicyCreated`, `RecipientAdded`, `TransferApproved`) that off-chain indexers use to mirror the on-chain state into the Truslay SDK and console.
 
+### 1.1 Purpose — `agent_identity.move`
+
+This module answers one question: *is this agent still allowed to act, and who controls it?* Before it existed, authorization lived entirely off-chain, so a leaked agent key could be used until a human noticed and edited a database row — with no proof of when the key stopped being valid. The module moves that decision on-chain: an `Agent` object records the principal, a fingerprint (hash) of the agent's API key, and an `active` flag that only the principal can turn off. Revocation is a single transaction that anyone can verify, the identity record survives revocation for audit purposes, and the raw API key never touches the chain. Any other module that needs the flag can call `verify_agent` for a boolean or `assert_active` for an abort, so "is the agent alive?" has exactly one on-chain answer instead of one per service.
+
+### 1.2 Purpose — `spending_policy.move`
+
+This module answers the other question: *how much may this agent move, and to whom?* An autonomous agent with a funded wallet is an unbounded liability; the policy turns it into a bounded one by binding a per-transaction ceiling, a rolling 24-hour budget and an explicit allowlist of recipients to a specific agent ID. It solves three problems at once: **loss limitation** (a compromised or hallucinating agent cannot drain the wallet in one transfer), **blast-radius control** (money can only reach payees a human added — and an empty allowlist pays no one, because the check fails closed), and **accounting** (every approval charges the daily counter and emits an event, so the spend visible to the principal matches the spend the policy authorised). The module deliberately holds no funds: it is a decision point plus a ledger that the payment path must consult, not a custodian.
+
 ---
 
 ## 2. Public Functions
