@@ -13,7 +13,7 @@
 
 - [x] **Complete source code** — `sources/spending_policy.move` (211 lines) and `sources/agent_identity.move` (105 lines)
 - [x] **`Move.toml` with dependencies** — `Sui` framework dependency, `edition = "2024.beta"`, package address `0x0`
-- [x] **`SPECIFICATION.md` complete** — overview, every public/entry function with parameters, returns, pre- and post-conditions, structs with abilities, events, dependencies, Move/compiler version
+- [x] **`SPECIFICATION.md` complete** — H2 per contract and H3 per function; purpose, constants with values, structs with abilities, events with fields, every public/entry function with parameters, returns, pre- and post-conditions and abort codes; inter-contract interaction (flow diagram, calls, shared data); worked PTB example; dependencies; Move/compiler version
 - [x] **Unit tests included** — `tests/spending_policy_tests.move` (12 tests) and `tests/agent_identity_tests.move` (6 tests), 18 in total, written against `sui::test_scenario` + `#[test_only]` clock helpers; *execution pending, see §3*
 - [x] **`BUSINESS_LOGIC.md` in plain language** — user flow, business rules, three worked examples, SDK integration described without implementation detail
 - [x] **No secrets or hardcoded credentials** — no keys, tokens, mnemonics, endpoints or private RPC URLs anywhere in the tree. The only credential-shaped field is `Agent.api_key_hash`, which stores a hash by design; the raw key never goes on-chain
