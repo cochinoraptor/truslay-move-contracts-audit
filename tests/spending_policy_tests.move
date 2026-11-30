@@ -61,6 +61,15 @@ fun take_policy(scenario: &Scenario): SpendingPolicy {
     ts::take_from_sender<SpendingPolicy>(scenario)
 }
 
+/// Drops the values a `#[test]` must consume on its static path. Tests that abort on
+/// purpose never reach this call; it exists only to satisfy the "unused value without
+/// 'drop'" check for `Scenario`, `SpendingPolicy` and `Clock`.
+fun cleanup(scenario: Scenario, policy: SpendingPolicy, clock: Clock) {
+    ts::return_to_sender(&scenario, policy);
+    clock::destroy_for_testing(clock);
+    scenario.end();
+}
+
 // ===== Happy path =====
 
 #[test]
@@ -121,6 +130,8 @@ fun per_tx_limit_exceeded_aborts() {
     spending_policy::evaluate_transfer(
         &mut policy, agent_id, RECIPIENT, 1_001, &clock, scenario.ctx()
     );
+
+    cleanup(scenario, policy, clock);
 }
 
 #[test]
@@ -144,6 +155,8 @@ fun daily_budget_exceeded_on_second_transfer_aborts() {
     spending_policy::evaluate_transfer(
         &mut policy, agent_id, RECIPIENT, 600, &clock, scenario.ctx()
     );
+
+    cleanup(scenario, policy, clock);
 }
 
 #[test]
@@ -192,6 +205,8 @@ fun recipient_not_whitelisted_aborts() {
     spending_policy::evaluate_transfer(
         &mut policy, agent_id, FOREIGN_RECIPIENT, 100, &clock, scenario.ctx()
     );
+
+    cleanup(scenario, policy, clock);
 }
 
 #[test]
@@ -202,8 +217,10 @@ fun empty_recipient_aborts() {
     scenario.next_tx(OWNER);
     let mut policy = take_policy(&scenario);
     spending_policy::evaluate_transfer(
-        &mut policy, agent_id, vector::empty<u8>(), 100, &clock, scenario.ctx()
+        &mut policy, agent_id, vector[], 100, &clock, scenario.ctx()
     );
+
+    cleanup(scenario, policy, clock);
 }
 
 #[test]
@@ -216,6 +233,8 @@ fun zero_amount_aborts() {
     spending_policy::evaluate_transfer(
         &mut policy, agent_id, RECIPIENT, 0, &clock, scenario.ctx()
     );
+
+    cleanup(scenario, policy, clock);
 }
 
 #[test]
@@ -230,6 +249,8 @@ fun agent_id_mismatch_aborts() {
     spending_policy::evaluate_transfer(
         &mut policy, foreign_agent_id, RECIPIENT, 100, &clock, scenario.ctx()
     );
+
+    cleanup(scenario, policy, clock);
 }
 
 #[test]
@@ -275,6 +296,8 @@ fun arithmetic_overflow_aborts() {
     spending_policy::evaluate_transfer(
         &mut policy, agent_id, RECIPIENT, MAX_U64, &clock, scenario.ctx()
     );
+
+    cleanup(scenario, policy, clock);
 }
 
 // ===== Documented known gap =====

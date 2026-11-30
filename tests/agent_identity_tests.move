@@ -53,7 +53,7 @@ fun register_agent_rejects_foreign_owner() {
 #[expected_failure(abort_code = 2, location = truslay_contracts::agent_identity)]
 fun register_agent_rejects_empty_api_key_hash() {
     let mut scenario = ts::begin(OWNER);
-    agent_identity::register_agent(OWNER, vector::empty<u8>(), scenario.ctx());
+    agent_identity::register_agent(OWNER, vector[], scenario.ctx());
     scenario.end();
 }
 
@@ -94,6 +94,11 @@ fun revoke_agent_by_non_owner_aborts() {
     let mut agent = ts::take_from_sender<Agent>(&scenario);
     scenario.next_tx(STRANGER);
     agent_identity::revoke_agent(&mut agent, scenario.ctx());
+
+    // Unreachable: the abort above ends the test. Present so that the non-`drop`
+    // values (`Scenario`, `Agent`) are consumed on the static path.
+    ts::return_to_sender(&scenario, agent);
+    scenario.end();
 }
 
 #[test]
@@ -106,4 +111,8 @@ fun assert_active_aborts_for_revoked_agent() {
     let mut agent = ts::take_from_sender<Agent>(&scenario);
     agent_identity::revoke_agent(&mut agent, scenario.ctx());
     agent_identity::assert_active(&agent);
+
+    // Unreachable: `assert_active` aborts for a revoked agent.
+    ts::return_to_sender(&scenario, agent);
+    scenario.end();
 }
