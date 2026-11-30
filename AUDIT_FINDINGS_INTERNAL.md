@@ -3,7 +3,7 @@
 **Status:** INTERNAL — not part of the HackenProof submission package.
 **Purpose:** record every logic bug, security risk and code smell found during documentation QA, so the team has a remediation backlog, **without** changing the audited code.
 **Contract reference:** HackenProof Contract No. 23112026/01 — Clauses 2.3 (materials immutable during audit) and 3.4 (changing delivered code voids the report and triggers a re-audit fee).
-**Baseline code commit:** `b1b8496` — both `.move` files are byte-identical to it (see `DELIVERY_CHECKLIST.md` §3).
+**Frozen commit:** `2309cafb6bea3fcad04b123d72f774f95e216ad5` — both `.move` files are byte-identical to it, and unchanged since they were introduced in `b1b8496` (see `DELIVERY_CHECKLIST.md` §3).
 
 > **Do not fix these in `sources/`.** Every item below remains present in the delivered code on purpose. HackenProof must be able to find them independently, and the report they issue must map to the code they received. Remediation starts only after their report is delivered.
 
@@ -296,4 +296,4 @@ Each step needs its own test additions and a new audit round if it changes the s
 
 ---
 
-*Internal document, version 1.0 — 2026-11-28. Companion to `SPECIFICATION.md` §4 (invariants), §5 (access control), §6 (capabilities), §7 (gas), §8 (upgradeability) and §12 (open items).*
+*Internal document, version 1.1 — baseline reference unified to the frozen commit `2309cafb6bea3fcad04b123d72f774f95e216ad5` (1.0 dated 2026-11-28). Companion to `SPECIFICATION.md` §4 (invariants), §5 (access control), §6 (capabilities), §7 (gas), §8 (upgradeability) and §12 (open items).*

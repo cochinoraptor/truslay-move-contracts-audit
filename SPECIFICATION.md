@@ -6,7 +6,7 @@
 **Contract reference:** HackenProof Contract No. 23112026/01
 **Client:** Luis Guillermo Sanchez Jaramillo (Truslay, Colombia)
 **Auditor:** hProof OÜ (Estonia), rep. Dmytro Matviiv
-**Baseline commit:** `b1b8496` — *Initial commit: Truslay Move contracts for audit*
+**Frozen commit:** `2309cafb6bea3fcad04b123d72f774f95e216ad5` — the delivery state for code and docs. Both modules are unchanged since their introduction in `b1b8496` (*Initial commit: Truslay Move contracts for audit*), so their bytes are identical at both commits.
 
 ---
 
@@ -956,4 +956,4 @@ sui move test
 
 ---
 
-*Document version 3.2 — records the executed build and test run (Sui 1.84.2, build exit 0, 23/23 tests passing) and the committed `Move.lock` in §10, §13.2 and §12. Prepared for HackenProof Contract No. 23112026/01.*
+*Document version 3.3 — unifies the baseline reference on the frozen commit `2309cafb6bea3fcad04b123d72f774f95e216ad5`, kept as the single delivery identifier throughout (3.2 recorded the executed build and test run — Sui 1.84.2, build exit 0, 23/23 tests passing — and the committed `Move.lock` in §10, §13.2 and §12). Prepared for HackenProof Contract No. 23112026/01.*

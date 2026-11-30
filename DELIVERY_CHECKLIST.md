@@ -4,15 +4,15 @@
 **Client:** Luis Guillermo Sanchez Jaramillo — Truslay (Colombia)
 **Auditor:** hProof OÜ (Estonia), rep. Dmytro Matviiv
 **Repository:** `github.com/cochinoraptor/truslay-move-contracts-audit`
-**Baseline code commit:** `b1b8496` — *Initial commit: Truslay Move contracts for audit*
+**Frozen commit:** `2309cafb6bea3fcad04b123d72f774f95e216ad5` — the delivery state for code and docs. Both modules are unchanged since their introduction in `b1b8496` (*Initial commit: Truslay Move contracts for audit*), so their bytes are identical at both commits.
 **Package:** `truslay_contracts` — Sui Move 2024
-**Documentation revision:** 3.2 (QA pass of 2026-11-28, strict scope isolation, and the executed build/test run of 2026-11-30; see §3.2, §3.3 and §6)
+**Documentation revision:** 3.3 (QA pass of 2026-11-28, strict scope isolation, the executed build/test run of 2026-11-30, and the baseline unification on `2309caf`; see §3.2, §3.3 and §6)
 
 ---
 
 ## 1. Deliverable checklist
 
-- [x] **Complete source code** — `sources/spending_policy.move` (211 lines) and `sources/agent_identity.move` (105 lines), **byte-identical to `b1b8496`** (SHA-256 recorded in §3)
+- [x] **Complete source code** — `sources/spending_policy.move` (211 lines) and `sources/agent_identity.move` (105 lines), **byte-identical to `2309caf`** (SHA-256 recorded in §3)
 - [x] **`Move.toml` with dependencies** — `Sui` framework dependency, `edition = "2024.beta"`, package address `0x0`; unchanged, no missing dependency found (§6, Phase 4)
 - [x] **`SPECIFICATION.md` complete** — H2 per contract and H3 per function (including the two private helpers); purpose, constants with values, structs with abilities, events with fields, every public/entry function with parameters, returns, pre- and post-conditions and abort codes; inter-contract interaction (flow diagram, calls, shared data); **state invariants** (what holds / what does not); **access-control matrix**; **capability and hot-potato model**; **gas and complexity limits**; **upgradeability and mutability**; dependency table; Move/compiler version; worked PTB example; open items; verification record
 - [x] **Unit tests included and passing** — `tests/spending_policy_tests.move` (12 tests), `tests/agent_identity_tests.move` (6) and `tests/boundary_tests.move` (5), 23 in total, written against `sui::test_scenario` + `#[test_only]` clock helpers; **23 passed, 0 failed** with `sui 1.84.2-fdbc1e0e2ed8` (§3.2, `docs/TEST_REPORT.md`)
@@ -31,15 +31,15 @@
 |---|---|---|
 | `Move.toml` | Package manifest, framework dependency, edition | present (unchanged) |
 | `Move.lock` | Resolved dependency graph; pins Sui + MoveStdlib to `e83d69069e4023cce4a2dcde2b9c74384418fee1` | added |
-| `sources/agent_identity.move` | Agent identity, activation flag, revocation | present (unchanged since `b1b8496`) |
-| `sources/spending_policy.move` | Per-tx / daily limits, whitelist, transfer evaluation | present (unchanged since `b1b8496`) |
+| `sources/agent_identity.move` | Agent identity, activation flag, revocation | present (unchanged since `2309caf`) |
+| `sources/spending_policy.move` | Per-tx / daily limits, whitelist, transfer evaluation | present (unchanged since `2309caf`) |
 | `tests/agent_identity_tests.move` | Identity unit tests (6) | added |
 | `tests/spending_policy_tests.move` | Policy unit tests (12) | added |
 | `tests/boundary_tests.move` | Edge-case unit tests (5) | added |
-| `SPECIFICATION.md` | Technical specification for the auditor | added, rev. 3.2 |
+| `SPECIFICATION.md` | Technical specification for the auditor | added, rev. 3.3 |
 | `BUSINESS_LOGIC.md` | Plain-language behaviour for non-technical readers | added, rev. 1.2 |
-| `DELIVERY_CHECKLIST.md` | This document | added, rev. 1.3 |
-| `AUDIT_FINDINGS_INTERNAL.md` | Internal bug/risk register (15 items), **not submitted** | added, rev. 1.0 |
+| `DELIVERY_CHECKLIST.md` | This document | added, rev. 1.4 |
+| `AUDIT_FINDINGS_INTERNAL.md` | Internal bug/risk register (15 items), **not submitted** | added, rev. 1.1 |
 | `README.md` | Repository entry point: scope, frozen commit, hashes, commands, contact | added |
 | `LICENSE` | MIT licence | added |
 | `.gitignore` | Excludes the `build/` directory | added |
@@ -63,7 +63,7 @@ The two audited modules must not change after delivery. Their hashes were record
 | `sources/agent_identity.move` | `715bddd7e7a6a5c134274d3f7edf889027536a817261d85973d077947d8b4f6c` |
 | `sources/spending_policy.move` | `baa92994e12aacd017de78e8cdfa95052e6090b7f1679efc613a1943c9375d30` |
 
-Reproduce with `sha256sum sources/*.move`. Neither file was edited during the QA pass; no comments were added either, so the bytes match `b1b8496` exactly.
+Reproduce with `sha256sum sources/*.move`. Neither file was edited during the QA pass; no comments were added either, so the bytes match `2309caf` exactly.
 
 ### 3.2 Checks performed
 
@@ -113,7 +113,7 @@ Every path in the repository, checked against the delivery scope. The sanity che
 | `LICENSE` | Plain text | Documentation (MIT) |
 | `.gitignore` | Plain text | Build configuration (ignores `build/`) |
 
-**Answer to the sanity check: no** code file falls outside those categories. Everything added since `b1b8496` is a Move test module, the `Move.lock` that pins the dependency graph, the MIT `LICENSE`, a `.gitignore` for build output, `README.md` and the four documents in `docs/`. Nothing was deleted in this pass because nothing extraneous was ever present: the repository has been Move-only since `b1b8496`, and the rest of the Truslay platform (local SDK, console, infrastructure) lives in separate repositories that this tree does not reference by path.
+**Answer to the sanity check: no** code file falls outside those categories. Everything in the tree beyond the audited code — the Move test modules, the `Move.lock` that pins the dependency graph, the MIT `LICENSE`, a `.gitignore` for build output, `README.md` and the documents in `docs/` — is supporting material. Nothing was deleted in this pass because nothing extraneous was ever present: the repository has been Move-only since `b1b8496`, and the rest of the Truslay platform (local SDK, console, infrastructure) lives in separate repositories that this tree does not reference by path.
 
 ---
 
@@ -170,4 +170,4 @@ Four phases, executed against the repository as delivered. No `.move` file was m
 
 ---
 
-*Document version 1.3 — records the executed build and test run (Sui 1.84.2, build exit 0, 23/23 tests passing) and the committed `Move.lock`, and corrects the file inventory, scope audit and open item (§1–§5).*
+*Document version 1.4 — unifies the baseline reference on the frozen commit `2309cafb6bea3fcad04b123d72f774f95e216ad5` in the header and in §1–§3.3 (1.3 recorded the executed build and test run — Sui 1.84.2, build exit 0, 23/23 tests passing — and the committed `Move.lock`).*
