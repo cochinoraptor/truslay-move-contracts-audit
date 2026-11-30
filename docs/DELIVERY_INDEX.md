@@ -36,13 +36,15 @@ sui move build
 sui move test                # reference run: 23 passed, 0 failed
 ```
 
-## 4. Known inconsistencies in documents written before execution
+## 4. Documentation status after execution
 
-`SPECIFICATION.md` §13.2 and `DELIVERY_CHECKLIST.md` §3.2 predate the first real build and state
-that the tests were never executed and that 18 tests exist. Both statements are now out of date:
+`SPECIFICATION.md` §13.2 and §10, and `DELIVERY_CHECKLIST.md` §3.2, were written before the first
+real build and used to state that the tests had never been executed and that the suite was 18 tests.
+They now record the executed state:
 
 - the suite is 23 tests (the 18 original plus 5 boundary tests in `tests/boundary_tests.move`);
-- all 23 pass against Sui 1.84.2, as recorded in `docs/TEST_REPORT.md`.
+- all 23 pass against Sui 1.84.2; build exit 0;
+- `Move.lock` is committed and pins the framework resolution.
 
-`docs/TEST_REPORT.md` is authoritative for build and test status. The two older documents were left
-unmodified in this pass because the deliverable brief restricted changes to new files.
+`docs/TEST_REPORT.md` remains authoritative for build and test output; the two documents summarise
+it and link to it.

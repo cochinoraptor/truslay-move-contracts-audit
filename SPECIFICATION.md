@@ -829,7 +829,10 @@ The test modules additionally use `sui::test_scenario` and `sui::clock`'s `#[tes
 | Language edition | Move 2024 (`edition = "2024.beta"`) |
 | Syntax used | `public struct`, `public fun` / `public entry fun`, `let mut` |
 | Compiler | `sui move build` / `sui move test` from the Sui CLI |
-| Sui framework | `rev = "framework/mainnet"` — a **branch**, not a pinned commit |
+| Sui CLI used for verification | `sui 1.84.2-fdbc1e0e2ed8` (official `mainnet-v1.84.2` release binary) |
+| Sui framework (declared) | `rev = "framework/mainnet"` — a **branch**, not a pinned commit |
+| Sui framework (resolved) | `e83d69069e4023cce4a2dcde2b9c74384418fee1`, pinned in `Move.lock` |
+| Lockfile | `Move.lock` committed (pins Sui and MoveStdlib to the commit above) |
 | Package address | `0x0` (unpublished) |
 
 ```bash
@@ -838,7 +841,9 @@ sui move build
 sui move test
 ```
 
-**Reproducibility caveat:** the framework dependency tracks a branch, so two builds at different dates can resolve different framework commits. Before mainnet, pin `rev` to a commit hash and commit the generated `Move.lock`. Neither is done in this repository (§12, item 7).
+**Reproducibility:** the dependency in `Move.toml` still tracks a branch, so a fresh resolution can pick a different framework commit. The resolved commit is now pinned in the committed `Move.lock` (`e83d69069e4023cce4a2dcde2b9c74384418fee1`), so any build that honours the lockfile is reproducible; deleting `Move.lock` or updating the resolver is not. Pinning `rev` to a commit hash in `Move.toml` is still recommended before mainnet (§12, item 7), because the lockfile protects the build but not the next resolution.
+
+**Verification (2026-11-30):** with `sui 1.84.2-fdbc1e0e2ed8`, `sui move build` exits 0 — no errors, seven linter warnings on the frozen source (`WSL01011` redundant `public entry` ×6, `WC04037` deprecated `vector::empty` ×1), none fixed — and `sui move test` reports `Test result: OK. Total tests: 23; passed: 23; failed: 0`. Verbatim output, timings and the test-side changes needed to compile: [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md).
 
 ---
 
@@ -902,7 +907,7 @@ Factual observations from writing this specification, **not** remediated in this
 4. **No reactivation path.** `revoke_agent` is irreversible.
 5. **Dead overflow guard.** The `+` aborts with the VM arithmetic error before `assert!(new_spent >= ...)` runs, so `E_ARITHMETIC_OVERFLOW (7)` can never surface (the `arithmetic_overflow_aborts` test asserts the VM error).
 6. **`create_policy` validates nothing.** It accepts any `ID` and any limits, including `max_per_tx_usdc == 0` or `daily_budget_usdc < max_per_tx_usdc`.
-7. **Framework revision not pinned.** `rev = "framework/mainnet"` is a branch; no `Move.lock`, no `Published.toml`.
+7. **Framework revision not pinned in the manifest.** `rev = "framework/mainnet"` is a branch; `Move.lock` now pins the resolved commit (`e83d6906…fee1`), but the next resolution stays unconstrained, and there is no `Published.toml`.
 8. **`MS_PER_DAY` addition unchecked, and the window drifts.** `last_reset_timestamp + MS_PER_DAY` overflows only after ~584 million years — unreachable, but unchecked. The reset assigns `now` instead of advancing by whole windows, so the "rolling" window is really a restart-on-first-use window and two full budgets can be spent minutes apart across a boundary (NOINV-8).
 9. **`api_key_hash` is not unique, and it is published in the event.** Two agents may share a fingerprint, and the fingerprint is permanently in public event history.
 10. **Caller model is implicit and split.** `evaluate_transfer` has no sender check, while `add_recipient` checks the `owner` field; object ownership (which can be transferred, §8) decides who may evaluate. The agent's own key cannot call the approval in the default setup.
@@ -934,17 +939,19 @@ Unit tests live in `tests/` and use `sui::test_scenario` plus the `#[test_only]`
 |---|---|---|
 | `tests/spending_policy_tests.move` | 12 | happy path; both limits at their exact boundary; per-tx exceeded; daily budget exceeded on a second transfer; 24 h reset; recipient not whitelisted; empty recipient; zero amount; foreign `agent_id`; `add_recipient` by non-owner; `u64` overflow; and one test that documents the current revocation gap |
 | `tests/agent_identity_tests.move` | 6 | registration (owner, hash, active); foreign owner rejected; empty hash rejected; revocation deactivates; revocation by non-owner rejected; `assert_active` aborts for a revoked agent |
+| `tests/boundary_tests.move` | 5 | empty allowlist denies every recipient; duplicated recipient is ignored; `add_recipient` rejects an empty identifier; the window does not reset one millisecond before 24 h; revocation is idempotent |
+| **Total** | **23** | public API only; no module internals are poked |
 
 ```bash
 sui move test
 ```
 
-**Execution status:** authored against the documented Sui framework API but **not compiled or executed** — the delivery environment has no Sui CLI. Run `sui move build` and `sui move test` first; a failure there most likely means a framework-API mismatch in the tests, not in the contracts, which are delivered as audited.
+**Execution status (2026-11-30):** compiled and executed with `sui 1.84.2-fdbc1e0e2ed8` — build exit 0, `Test result: OK. Total tests: 23; passed: 23; failed: 0`. The suites as first authored had never been compiled and failed with 25 occurrences of `error[EC06001]: unused value without 'drop'` in `#[expected_failure]` tests, because a deliberate abort leaves the `Scenario`, `Agent`, `SpendingPolicy` and `Clock` values live. The fix stayed inside `tests/`: an unreachable cleanup call after each expected abort (a `cleanup` helper) and `vector[]` in place of the deprecated `vector::empty`. No assertion, abort code or expectation was changed, and `sources/` digests are unchanged. Verbatim output: [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md).
 
 ### 13.3 Gaps in this verification
 
-- No compiler or test run (above), so "matches the code" means "matches the source text", not "matches the compiled bytecode".
-- No property-based or fuzz test exists, so the invariants in §4.1 are argued by inspection only.
+- The tests cover the public API only: `sui::test_scenario` exposes no event store, so the five events are verified by source inspection, not by assertion.
+- No property-based, fuzz or gas-metering test exists, so the invariants in §4.1 are argued by inspection plus the 23 unit tests; gas cost and allowlist growth are not measured.
 - Nothing here was checked against a published package, because none exists (`0x0`).
 
 ---
