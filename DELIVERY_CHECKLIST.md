@@ -6,7 +6,7 @@
 **Repository:** `github.com/cochinoraptor/truslay-move-contracts-audit`
 **Baseline code commit:** `b1b8496` — *Initial commit: Truslay Move contracts for audit*
 **Package:** `truslay_contracts` — Sui Move 2024
-**Documentation revision:** 3.1 (QA pass of 2026-11-28 plus strict scope isolation; see §3.3 and §6)
+**Documentation revision:** 3.2 (QA pass of 2026-11-28, strict scope isolation, and the executed build/test run of 2026-11-30; see §3.2, §3.3 and §6)
 
 ---
 
@@ -36,9 +36,9 @@
 | `tests/agent_identity_tests.move` | Identity unit tests (6) | added |
 | `tests/spending_policy_tests.move` | Policy unit tests (12) | added |
 | `tests/boundary_tests.move` | Edge-case unit tests (5) | added |
-| `SPECIFICATION.md` | Technical specification for the auditor | added, rev. 3.1 |
-| `BUSINESS_LOGIC.md` | Plain-language behaviour for non-technical readers | added, rev. 1.1 |
-| `DELIVERY_CHECKLIST.md` | This document | added, rev. 1.2 |
+| `SPECIFICATION.md` | Technical specification for the auditor | added, rev. 3.2 |
+| `BUSINESS_LOGIC.md` | Plain-language behaviour for non-technical readers | added, rev. 1.2 |
+| `DELIVERY_CHECKLIST.md` | This document | added, rev. 1.3 |
 | `AUDIT_FINDINGS_INTERNAL.md` | Internal bug/risk register (15 items), **not submitted** | added, rev. 1.0 |
 | `README.md` | Repository entry point: scope, frozen commit, hashes, commands, contact | added |
 | `LICENSE` | MIT licence | added |
@@ -170,4 +170,4 @@ Four phases, executed against the repository as delivered. No `.move` file was m
 
 ---
 
-*Document version 1.2 — adds the repository content audit (§3.3) and the scope-isolation check (§1).*
+*Document version 1.3 — records the executed build and test run (Sui 1.84.2, build exit 0, 23/23 tests passing) and the committed `Move.lock`, and corrects the file inventory, scope audit and open item (§1–§5).*

@@ -956,4 +956,4 @@ sui move test
 
 ---
 
-*Document version 3.1 — adds the audit-scope statement (§0) and the Sui core object interaction table (§9.1). Prepared for HackenProof Contract No. 23112026/01.*
+*Document version 3.2 — records the executed build and test run (Sui 1.84.2, build exit 0, 23/23 tests passing) and the committed `Move.lock` in §10, §13.2 and §12. Prepared for HackenProof Contract No. 23112026/01.*
