@@ -1,77 +1,131 @@
 # Coverage Matrix — Edge Cases vs Tests
 
 Every security-relevant edge case in the two audited modules, the test that exercises it, or the
-justification for why it cannot be exercised by a Move unit test. Test names are the exact
-functions in `tests/`; results are in [`TEST_REPORT.md`](TEST_REPORT.md).
+justification for why it cannot be exercised by a Move unit test. Test names are the exact functions
+in `tests/`; results are in [`TEST_REPORT.md`](TEST_REPORT.md).
 
-Frozen source: `2309cafb6bea3fcad04b123d72f774f95e216ad5`. Reference run: Sui 1.84.2, 23 tests
-passed, 0 failed.
+Code state: final `agent_firewall` package (uncommitted working tree over git `HEAD` `295839d`).
+Reference run: `sui 1.85.2-e36218779b8c`, **35 tests passed, 0 failed**, build exit 0.
 
-## 1. Spending policy
-
-| # | Edge case | Expected behaviour | Coverage | Test |
-|---|---|---|---|---|
-| 1 | Transfer within both limits | Approved, `daily_spent_usdc` increases by the amount | Tested | `happy_path_transfer_is_approved` |
-| 2 | Amount exactly equal to `max_per_tx_usdc` and `daily_budget_usdc` | Accepted (bounds are inclusive) | Tested | `exact_limits_are_allowed` |
-| 3 | Amount one unit above `max_per_tx_usdc` | Abort `E_MAX_PER_TX_EXCEEDED` (2) | Tested | `per_tx_limit_exceeded_aborts` |
-| 4 | Second transfer pushes the total above the daily budget | Abort `E_DAILY_BUDGET_EXCEEDED` (3); first transfer stays counted | Tested | `daily_budget_exceeded_on_second_transfer_aborts` |
-| 5 | Exactly 24 h elapsed since the window anchor | Window resets, full budget available again, `last_reset_timestamp` moves to `now` | Tested | `daily_window_resets_after_24h` |
-| 6 | One millisecond **before** 24 h | No reset; the spent amount still counts | Tested | `window_does_not_reset_one_ms_before_24h` |
-| 7 | `u64` overflow of `daily_spent_usdc + amount` | Must not wrap. The `+` aborts with the VM `arithmetic_error` before the custom `E_ARITHMETIC_OVERFLOW` (7) guard runs | Tested, as the VM error | `arithmetic_overflow_aborts` |
-| 8 | Custom overflow guard `E_ARITHMETIC_OVERFLOW` (7) itself | Never observable: unreachable by construction | Documented gap | INT-011; `SPECIFICATION.md` §12 item 5. The test asserts the VM error, because the guard is dead code |
-| 9 | Zero amount | Abort `E_INVALID_AMOUNT` (5) | Tested | `zero_amount_aborts` |
-| 10 | Empty recipient identifier | Abort `E_INVALID_RECIPIENT` (6) | Tested | `empty_recipient_aborts` |
-| 11 | Recipient not in the allowlist (wallet redirect attempt) | Abort `E_RECIPIENT_NOT_ALLOWED` (4) | Tested | `recipient_not_whitelisted_aborts` |
-| 12 | Empty allowlist (default state) | **Fail closed**: every recipient is denied | Tested | `empty_allowlist_denies_every_recipient` |
-| 13 | Adding the same recipient twice | No-op; no duplicate entry; approvals unaffected | Tested | `duplicate_recipient_is_ignored` |
-| 14 | `add_recipient` with an empty identifier | Abort `E_INVALID_RECIPIENT` (6) | Tested | `add_recipient_rejects_empty_identifier` |
-| 15 | `add_recipient` called by a non-owner | Abort `E_UNAUTHORIZED` (0) | Tested | `add_recipient_by_non_owner_aborts` |
-| 16 | `evaluate_transfer` for a foreign `agent_id` | Abort `E_AGENT_MISMATCH` (1) — one agent's policy cannot authorise another agent | Tested | `agent_id_mismatch_aborts` |
-| 17 | `create_policy` with `max_per_tx_usdc == 0`, or budget below the per-tx limit | Accepted: the constructor validates nothing | Documented gap | INT-010; `SPECIFICATION.md` §12 item 6. Deliberately not asserted so the test suite does not bless the current behaviour |
-| 18 | Allowlist growth without removal (gas griefing / permanent DoS) | Unbounded `vector` scan on every approval | Documented gap | INT-008. Unit tests run without gas metering, so cost cannot be asserted here |
-| 19 | `last_reset_timestamp + MS_PER_DAY` overflow | Unchecked addition, unreachable in practice (~584 million years of clock time) | Documented gap | INT-012; `SPECIFICATION.md` §12 item 8. Not reachable through `Clock` in a test |
-
-## 2. Agent identity
+## 1. Spending policy — limits and the atomic gate
 
 | # | Edge case | Expected behaviour | Coverage | Test |
 |---|---|---|---|---|
-| 20 | Registration by the owner | Active agent, non-empty hash retained, owner recorded | Tested | `register_agent_creates_active_agent` |
-| 21 | Registering an agent for a different address | Abort `E_UNAUTHORIZED` (0) | Tested | `register_agent_rejects_foreign_owner` |
-| 22 | Registration with an empty `api_key_hash` | Abort `E_INVALID_API_KEY_HASH` (2) | Tested | `register_agent_rejects_empty_api_key_hash` |
-| 23 | Owner revokes the agent | `active = false`, identity and hash retained | Tested | `revoke_agent_deactivates_agent` |
-| 24 | Revocation by a non-owner | Abort `E_UNAUTHORIZED` (0) | Tested | `revoke_agent_by_non_owner_aborts` |
-| 25 | Revoking an already revoked agent | No abort; stays inactive | Tested | `revoke_is_idempotent` |
-| 26 | `assert_active` on a revoked agent | Abort `E_AGENT_INACTIVE` (1) | Tested | `assert_active_aborts_for_revoked_agent` |
-| 27 | **Revoked agent still obtains a transfer approval** | Should be blocked, but `evaluate_transfer` never sees the `Agent` | Tested **as the current behaviour** | `known_gap_revoked_agent_does_not_block_approval`. INT-001. Invert this test to `#[expected_failure]` once the revocation check is enforced |
-| 28 | `api_key_hash` collision or reuse across agents | Accepted; the hash is neither unique nor checked | Documented gap | INT-009. There is no uniqueness constraint to test |
-| 29 | Reactivation of a revoked agent | No such path exists | Documented gap | INT-013 |
-| 30 | Identity object and its `owner` field diverging (transfer of the object) | `store` + `public_transfer` allow the object to move; the field does not follow | Documented gap | INT-005. Not expressible through `test_scenario` without simulating an outside transfer |
+| 1 | Spend within both limits through `check_and_update` | Accepted; `window_spent` and `total_spent` increase; `SpendApproved` emitted | Tested | `check_and_update_happy_path` |
+| 2 | Spend from an address that is not `policy.agent` | Abort `ENotAgent` (1) | Tested | `only_agent_can_spend` |
+| 3 | Amount above `max_per_tx` | Abort `EExceedsPerTx` (2), budget untouched | Tested | `per_tx_limit_enforced` |
+| 4 | Second spend pushes the window above `max_daily` | Abort `EExceedsDaily` (3); the first spend stays counted | Tested | `daily_limit_enforced` |
+| 5 | Zero amount | Abort `EInvalidAmount` (7) | Tested | `zero_amount_aborts` |
+| 6 | Recipient not on the allowlist with `whitelist_required` | Abort `ERecipientNotAllowed` (4) | Tested | `whitelist_enforced` |
+| 7 | Empty allowlist (fresh policy) | **Fail closed**: every recipient denied | Tested | `empty_allowlist_denies_every_recipient` |
+| 8 | Adding a recipient, then adding the same one again | First add recorded; duplicate is a no-op; spend then allowed | Tested | `whitelist_allows_after_add_and_dedups` |
+| 9 | One millisecond before the 24 h boundary | No roll; the spent amount still counts | Tested | `window_does_not_reset_one_ms_before_day` |
+| 10 | `set_limits` with `max_per_tx == 0` or `max_per_tx > max_daily` | Abort `EExceedsPerTx` (2) / `EExceedsDaily` (3) | Tested | `set_limits_rejects_invalid` |
+| 11 | Exact limit boundary (`amount == max_per_tx == max_daily`) | Accepted (bounds inclusive) | Partially: exercised inside `check_and_update_happy_path`; no dedicated test | `check_and_update_happy_path` |
+| 12 | `remove_recipient` then spend to that recipient | Recipient no longer allowed; `RecipientRemoved` emitted | **Not tested** | Gap G1 |
+| 13 | Allowlist at `MAX_RECIPIENTS` (128) | Abort `ETooManyRecipients` (12) | **Not tested** | Gap G2 |
+| 14 | `create_policy` / `add_recipient` with `@0x0` | Abort `EZeroAddress` (8) | **Not tested** (code path documented in `SPECIFICATION.md` §2.7) | Gap G3 |
+| 15 | `set_limits` lowering `max_daily` below the current `window_spent` | Accepted by `set_limits`; the next spend aborts `EExceedsDaily` until the window rolls (fail closed) | **Not tested** | Gap G4 |
+| 16 | Replay of a debit across policy instances | Impossible: separate object, separate counters | N/A by construction | — |
 
-## 3. Classes that do not apply to this codebase
+## 2. Spending policy — pause, revoke, proof lifecycle
+
+| # | Edge case | Expected behaviour | Coverage | Test |
+|---|---|---|---|---|
+| 17 | Spend while paused | Abort `EPolicyPaused` (5) | Tested | `pause_blocks_spending` |
+| 18 | Pause then unpause | Limits preserved; spend works again | Tested | `pause_unpause_roundtrip` |
+| 19 | Owner path `pause_policy_as_owner` / `unpause_policy_as_owner` | Owner may freeze and resume without the cap | Tested | `owner_can_pause_and_unpause` |
+| 20 | Stranger calls `pause_policy_as_owner` | Abort `ENotOwner` (9) | Tested | `stranger_cannot_pause_as_owner` |
+| 21 | Spend on a revoked policy | Abort `EPolicyRevoked` (6) | Tested | `revoke_blocks_everything` |
+| 22 | Revoke then try to restore spending (`set_limits`, `unpause`) | Abort `EPolicyRevoked`; limits stay zero | Tested | `revoke_is_irreversible` |
+| 23 | `generate_approval_proof` after all controls pass | Proof minted, budget debited, `ApprovalProofIssued` emitted | Tested | `generate_proof_happy_path` |
+| 24 | Proof on a policy with `identity_bound == false` | Abort `EIdentityNotBound` (13) | Tested | `proof_requires_bound_identity` |
+| 25 | Proof after the identity is revoked | Abort `EAgentRevoked` (2, from `agent_identity`) | Tested | `proof_blocked_after_identity_revoke` |
+| 26 | `check_and_update_with_identity` after revocation | Abort `EAgentRevoked` (2) | Tested | `check_with_identity_blocked_after_revoke` |
+| 27 | Proof generated while the policy is paused | Abort `EPolicyPaused` (5) | Tested | `paused_policy_issues_no_proof` |
+| 28 | Consume an expired proof | Abort `EProofExpired` (10); object not burned | Tested | `expired_proof_cannot_be_consumed` |
+| 29 | Consume the same proof twice | Impossible: `consume_approval_proof` takes the proof by value and deletes the `UID` | Type-level, not runtime | — (guaranteed by `ApprovalProof` having `key` without `copy`) |
+| 30 | `expire_approval_proof` after expiry / before expiry | Burns the object after expiry; aborts `EProofExpired` while still valid | **Not tested** | Gap G5 |
+| 31 | `validity_ms = 0` in `generate_approval_proof` | Proof is expired the moment it is issued; budget already debited | **Not tested** | Gap G6 |
+| 32 | Unused proof: budget refund | **No refund** — fails closed; the window keeps the charge | Documented behaviour (`SPECIFICATION.md` §2.9) | — |
+| 33 | Proof transferred to a settlement service and consumed by it | Allowed: possession is the authorization; fields must be re-checked by the consumer | Not expressible without a settlement service | Gap G7 |
+
+## 3. Agent identity
+
+| # | Edge case | Expected behaviour | Coverage | Test |
+|---|---|---|---|---|
+| 34 | Two registrations | Sequential ids 1, 2; registry counter advances | Tested | `register_assigns_sequential_ids` |
+| 35 | Registration records owner, agent and metadata | Identity readable through the views | Tested | `identity_has_owner_and_metadata` |
+| 36 | Register with `@0x0` as the agent | Abort `EInvalidAgent` (4) | Tested | `register_rejects_zero_agent_address` |
+| 37 | Register with an empty metadata URI | Abort `EMetadataTooLong` (3) | Tested | `register_rejects_empty_metadata` |
+| 38 | Metadata rotation by the cap holder | New URI and `updated_ms` written | Tested | `update_metadata_rotates_uri` |
+| 39 | `record_action` | `reputation += 1`; `AgentAction` emitted | Tested | `record_action_builds_reputation` |
+| 40 | `penalize` by the cap holder | Reputation decreases by the amount | Tested | `governor_penalizes_via_cap` |
+| 41 | `penalize` by more than the current reputation | Floors at 0, no underflow | Tested | `penalize_floors_at_zero` |
+| 42 | Revoke twice | Idempotent: no abort, stays revoked | Tested | `revoke_is_idempotent` |
+| 43 | `assert_active` on a revoked identity | Abort `EAgentRevoked` (2) | Tested | `assert_active_aborts_after_revoke` |
+| 44 | `record_action` on a revoked identity | Abort `EAgentRevoked` (2) | Tested | `record_action_aborts_after_revoke` |
+| 45 | `update_metadata` on a revoked identity | Abort `EAgentRevoked` (2) | Tested | `update_metadata_aborts_after_revoke` |
+| 46 | `revoke_agent_as_owner` by a stranger | Abort `ENotOwner` (5) | Tested | `revoke_as_owner_rejects_stranger` |
+| 47 | Metadata longer than 512 bytes | Abort `EMetadataTooLong` (3) | **Not tested** (only the empty case) | Gap G8 |
+| 48 | Registry counter overflow (`ERegistryOverflow`) | Abort (6) | Unreachable in a test: requires 2^64 registrations | Documented gap |
+| 49 | `binding` a revoked identity to a policy | Abort `EAgentRevoked` (2) from `bind_identity` | **Not tested** directly (the same assertion is covered at proof time) | Gap G9 |
+| 50 | `bind_identity` with an identity whose `agent` differs | Abort `EIdentityMismatch` (11) | **Not tested** | Gap G10 |
+
+## 4. Documented limitations (behaviour is the finding)
+
+| Limitation | Status | Where documented |
+|---|---|---|
+| `check_and_update` does not consult the identity, so revoking the identity does not stop the non-identity path | **By design of the frozen client signature**; use `check_and_update_with_identity` | `SPECIFICATION.md` §14.5 |
+| `record_action` is permissionless: any caller can inflate reputation of an active identity | **Known, scheduled Q1 2027** (`AdminCap` parameter) | `SPECIFICATION.md` §14.2 |
+| `ApprovalProof` is an internal capability, not a Circle-verified signature; only the same-PTB gate is an on-chain restriction | **Known** | `SPECIFICATION.md` §8, §14.1 |
+| Window restarts at `now` on first use after expiry (two full budgets minutes apart) | **Known** | `SPECIFICATION.md` §14.4 |
+| `window_start_ms + DAY_MS` and `now + validity_ms` unchecked (unreachable overflow) | **Known, unreachable** | `SPECIFICATION.md` §14.4 |
+| `ENotAdmin` constant unused | Cosmetic, compiler warning `WC09011` | `SPECIFICATION.md` §1.3 |
+| Events not asserted by any test | `sui::test_scenario` exposes no event store | §5 below |
+
+## 5. Classes that do not apply to this codebase
 
 | Class | Verdict | Justification |
 |---|---|---|
-| **Reentrancy** | **N/A** | Move has no external calls, no dynamic dispatch, no fallback or callback into untrusted code, and no coin transfers in these modules. An attacker cannot regain control inside `evaluate_transfer`. A PTB can compose calls, but each transaction is atomic and cannot interleave inside one another. INT-002 (approval not bound to payment) is the closest relative, and it is an ordering weakness across transactions, not reentrancy. |
-| **Signature replay** | **N/A** | Neither module verifies a signature, nonce or digest: transaction authenticity is Sui's own ed25519 scheme with its built-in replay protection. The off-chain API key is represented only by an opaque hash that is stored and never checked (`SPECIFICATION.md` §12 item 9), so there is no custom scheme to replay. A future on-chain key verification would need its own nonce design. |
-| **Integer overflow / underflow** | **Covered by tests** | All arithmetic is `u64`: `daily_spent_usdc + amount` (case 7, tested), `last_reset_timestamp + MS_PER_DAY` (case 19, documented as unreachable), and the `while (i < len)` counter in `contains_recipient` (bounded by the vector length, no subtraction). Move aborts on overflow instead of wrapping. |
-| **Access control bypass** | **Covered by tests** | Cases 15, 16, 21, 24. Note the asymmetry, by design of the code: `register_agent`, `revoke_agent` and `add_recipient` check the sender, while `evaluate_transfer` checks nothing and relies on object ownership (INT-004). |
-| **Denial of service by unbounded work** | **Documented gap** | Case 18. Requires gas measurement outside a unit test. |
-| **Precision / decimals** | **N/A in scope** | Amounts are integers in USDC base units as defined by the integrator; the modules perform no decimal scaling (`BUSINESS_LOGIC.md` §6.3). |
+| **Reentrancy** | **N/A** | Move has no external calls, no dynamic dispatch, no fallback and no callbacks. A PTB can compose calls, but a transaction is atomic and cannot interleave with itself. The closest relative — approval separated from payment — is addressed by the same-PTB gate (`check_and_update`) and the single-use `ApprovalProof`. |
+| **Signature replay** | **N/A** | The package verifies no signature, nonce or digest of its own; transaction authenticity is Sui's ed25519 scheme with built-in replay protection. `ApprovalProof` is consumed by value, not by signature. |
+| **Integer overflow / underflow** | **Covered** | All arithmetic is `u64` and subtraction-based (`max_daily - window_spent`, saturating `penalize`). The two unchecked additions are unreachable (`SPECIFICATION.md` §14.4). |
+| **Access control bypass** | **Covered by tests** | Cases 2, 10, 20, 21, 25, 26, 36, 43–46. The asymmetry is explicit: identity and policy configuration require a capability, spending requires `ctx.sender() == policy.agent`, and `record_action` requires nothing (§4). |
+| **Denial of service by unbounded work** | **Covered by construction** | Allowlist capped at 128; metadata capped at 512 bytes. `record_action`'s `kind` string is unbounded but caller-paid and permissionless. |
+| **Shared-object contention** | **Not testable in a unit test** | Requires a network with concurrent transactions (`SPECIFICATION.md` §7, item 6). |
+| **Precision / decimals** | **N/A in scope** | Amounts are integers in micro-units; the modules perform no scaling and do not know the coin type (`BUSINESS_LOGIC.md` §6.3). |
 
-## 4. Event coverage
+## 6. Event coverage
 
-| Event | Coverage | Why |
+| Events | Coverage | Why |
 |---|---|---|
-| `AgentRegistered`, `AgentRevoked`, `PolicyCreated`, `RecipientAdded`, `TransferApproved` | **Not asserted in tests** | `sui::test_scenario` gives a Move test no access to the event store, so an emitted event cannot be inspected from a unit test. The emitter sites and every field are verified by inspection against `SPECIFICATION.md` §1.4 and §2.4. Asserting events would require an integration test against a running node, which this package does not include. |
+| `AgentRegistered`, `AgentMetadataUpdated`, `AgentRevoked`, `AgentAction`, `AgentPenalized`, `PolicyCreated`, `RecipientAdded`, `RecipientRemoved`, `LimitsUpdated`, `PolicyRevoked`, `PolicyPaused`, `PolicyUnpaused`, `IdentityBound`, `SpendApproved`, `ApprovalProofIssued`, `ApprovalProofConsumed`, `ApprovalProofExpired` | **Not asserted in tests** | `sui::test_scenario` gives a Move test no access to the event store. Emitter sites and field lists are verified by inspection against `SPECIFICATION.md` §1.5 and §2.5. Asserting them needs an integration test against a running node, which this package does not include. |
 
-## 5. Summary
+## 7. Gaps register
 
-- **23 of the 30 behaviour cases** in §1 and §2 are executed by the suite: one test function per
-  case, 23 in total.
-- **7 are documented gaps**: cases 8, 17, 18 and 19, where the current behaviour is itself the
-  finding, plus cases 28-30, which no test can express without inventing a function that does not
-  exist yet.
-- **Reentrancy and signature replay do not apply** to a package with no external calls, no dynamic
-  dispatch and no signature verification.
-- The suite is deliberately honest about one known weakness: case 27 asserts the *current*,
-  incorrect behaviour so that the regression is visible and the test flips when the fix lands.
+| ID | Gap | Why it matters | Suggested test |
+|---|---|---|---|
+| G1 | `remove_recipient` untested | A swap-remove bug would let a revoked payee keep spending | add two recipients, remove one, expect `ERecipientNotAllowed` for the removed one |
+| G2 | `MAX_RECIPIENTS` untested | The bound is the only thing preventing gas griefing | loop 128 `add_recipient` calls, expect the 129th to abort `ETooManyRecipients` |
+| G3 | Zero-address paths untested | `EZeroAddress` guards recipient and agent fields | `create_policy` with `@0x0`; `add_recipient(@0x0)` |
+| G4 | `set_limits` below `window_spent` untested | Documents the fail-closed state after a limit cut | spend 100, `set_limits(50, 50)`, expect `EExceedsDaily` |
+| G5 | `expire_approval_proof` untested | The expiry sweep is the only way to reclaim proof objects | generate with 1 ms validity, advance clock, expire; and expect `EProofExpired` before expiry |
+| G6 | `validity_ms = 0` untested | A zero-validity proof silently burns budget | generate with `0`, expect `consume` to abort `EProofExpired` |
+| G7 | Settlement-side verification untested | The proof is only as strong as the consumer's checks | integration test outside the package |
+| G8 | Oversized metadata untested | Only the empty case is asserted | 513-byte `String` |
+| G9 | `bind_identity` on a revoked identity untested | The kill switch at binding time | revoke identity, then bind, expect `EAgentRevoked` |
+| G10 | `EIdentityMismatch` untested | Binding a policy to a foreign identity | register two identities, bind the wrong one |
+
+## 8. Summary
+
+- **35 runtime edge cases are executed** by the 35 tests in §1–§3: cases 1–10 and 17–28 in the policy
+  suite (22), cases 34–46 in the identity suite (13). Case 11 (exact limit boundary) is exercised
+  inside `check_and_update_happy_path` rather than by a test of its own.
+- **10 behaviours are documented gaps (G1–G10)**: none is a security hole in the shipped code path,
+  but each is an untested branch a paid audit should either test or review line by line.
+- **Two classes are excluded by construction** (reentrancy, signature replay) and two by the absence
+  of a network (contention, settlement).
+- The suite is honest about one behavioural boundary: revocation of the identity does not reach
+  `check_and_update`, which is why the identity-aware variant exists and why this is called out in
+  `SPECIFICATION.md` §14.5 and `BUSINESS_LOGIC.md` §7.

@@ -1,26 +1,34 @@
-# Technical Specification — Truslay Move Contracts
+# Technical Specification — Truslay Agent Firewall
 
-**Package:** `truslay_contracts`
+**Package:** `agent_firewall`
 **Language:** Sui Move (Move 2024, `edition = "2024.beta"`)
-**Modules:** `sources/agent_identity.move` (105 lines), `sources/spending_policy.move` (211 lines)
+**Modules:** `sources/agent_identity.move` (345 lines) and `sources/spending_policy.move` (667 lines)
 **Contract reference:** HackenProof Contract No. 23112026/01
 **Client:** Luis Guillermo Sanchez Jaramillo (Truslay, Colombia)
 **Auditor:** hProof OÜ (Estonia), rep. Dmytro Matviiv
-**Frozen commit:** `2309cafb6bea3fcad04b123d72f774f95e216ad5` — the delivery state for code and docs. Both modules are unchanged since their introduction in `b1b8496` (*Initial commit: Truslay Move contracts for audit*), so their bytes are identical at both commits.
+**Verified state:** uncommitted working tree of the audit copy (`agent_firewall`), build exit 0 and 35/35 tests passing with `sui 1.85.2-e36218779b8c`. This document supersedes revision 3.3, which described the previous `truslay_contracts` source (`evaluate_transfer`, owned objects, 23 tests).
 
 ---
 
 ## 0. System Overview
 
-Truslay lets a principal (a person or a company) delegate spending to an autonomous AI agent without handing that agent an unbounded wallet. Two on-chain objects carry the whole model: an **agent identity** ("who is this agent, and may it still act?") and a **spending policy** ("how much may it move per transfer and per day, and to whom?"). Both are owned objects on Sui, so a principal can hold many agents and many policies, and revoke or restrict one without touching the others.
+Truslay lets a principal (a person or a company) delegate spending to an autonomous AI agent without handing that agent an unbounded wallet. Two on-chain records carry the model:
 
-Neither module ever holds, mints, splits or transfers a `Coin`. Together they form a **decision and accounting layer**: the payment path is expected to consult the policy, and the policy records and emits the approval. That separation is central to understanding both modules and to understanding their current limitations (§12).
+- an **agent identity** (`AgentIdentity`) — *who is this agent, who governs it, and has the kill switch been tripped?*
+- a **spending policy** (`SpendingPolicy<T>`) — *how much may this agent move per transaction and per 24 h, to which recipients, and is it currently frozen?*
 
-The two modules do **not** call each other in this version. `spending_policy` stores a 32-byte `ID` that is meant to refer to an `Agent`, and compares it against an `ID` supplied by the caller. It never imports `agent_identity`, never loads an `Agent` object, and therefore never reads the `active` flag. §3 documents this precisely, because it is the single most important structural fact in the package.
+Both are **shared objects**, not owned ones. That is the single most important structural decision in the package: on Sui only an object's owner may pass it as a transaction input, so an identity held by an admin could never be revoked by the governor while the agent is spending under it. Sharing the objects moves authorization out of object ownership and into explicit field checks against `ctx.sender()` (`owner`, `agent`). It also makes the package compatible with *sponsored transactions*: the agent's address signs the action, Truslay pays the gas (§7).
 
-**Audit scope.** This document describes the two modules in `sources/` and nothing else. Truslay's local SDK (Layers 1–6) evaluates policies deterministically without contacting Sui and is explicitly out of scope; the full boundary statement is in `BUSINESS_LOGIC.md` §0. No SDK function, service or configuration is documented here, and none is required to understand the modules.
+The two modules **do** call each other. `spending_policy` imports `agent_identity` and, on every identity-aware path, asserts that the policy's bound identity is the one supplied and that the identity is not revoked (§3). The identity kill switch is therefore enforced on-chain, not merely recorded (§4.2, INV-10).
 
-**Reading order:** §1 and §2 are per-module references; §3 covers the interaction; §4–§8 cover invariants, authorization, capabilities, cost and upgradeability; §9–§11 cover dependencies, build and a worked example; §12 lists observations; §13 records verification and tests.
+**The package never moves USDC.** It moves *authorization*. Two settlement paths exist, both enforced on-chain, and they are not interchangeable (§2.1):
+
+1. **`check_and_update` (atomic gate).** Called in the *same* PTB as the `Coin<USDC>` split and transfer. An abort reverts the payment with it, so the transaction digest is the proof that the spend was authorized.
+2. **`generate_approval_proof` (capability).** Mints an `ApprovalProof` object after every control passes. It is the artifact an off-chain settlement service (Circle, a treasury signer, a PSP) can require before releasing funds; `consume_approval_proof` burns it for single use.
+
+**Audit scope.** This document covers the two modules in `sources/` and nothing else. `sources/mock_usdc.move` is a test fixture (`MOCK_USDC` one-time witness + `mint`) and is out of scope. The Truslay SDK, the off-chain firewall service, the console and the deployment pipeline are out of scope; the boundary statement is in `BUSINESS_LOGIC.md` §0.
+
+**Reading order:** §1 and §2 are per-module references; §3 covers the interaction; §4 invariants; §5 authorization; §6 capabilities; §7 shared objects and sponsored transactions; §8 the Circle/USDC settlement model; §9 gas; §10 upgradeability; §11 dependencies; §12 build and version; §13 worked example; §14 known limitations; §15 verification record.
 
 ---
 
@@ -28,932 +36,837 @@ The two modules do **not** call each other in this version. `spending_policy` st
 
 ### 1.1 Purpose
 
-This module answers one question: *is this agent still allowed to act, and who controls it?* Without it, authorization lives entirely off-chain — a leaked agent key remains usable until a human notices and edits a database row, and no third party can prove when, or whether, the key was disabled. The module moves that decision on-chain: an `Agent` object records the principal address, a fingerprint (hash) of the agent's API key, and an `active` flag that only the principal can turn off. Revocation is a single transaction that anyone can verify, the identity record survives revocation for audit purposes, and the raw API key never touches the chain. Other modules can query the flag through `verify_agent` (boolean) or `assert_active` (abort).
+Answers one question: *is this agent still allowed to act, and who controls it?* An `AgentIdentity` records a sequential `agent_id`, the governing `owner`, the operational `agent` address that a spending policy binds to, a metadata URI, a reputation counter and a one-way `revoked` latch. The raw API key never touches the chain; the module stores no credential at all in this version (§14.3).
 
-The module is intentionally minimal: no balances, no allowlists, no time logic. Its only mutable state is the `active` flag, and the only transition is `true → false`.
+The module is minimal: no balances, no allowlist, no time-window logic. Its only terminal transition is `revoked: false → true`.
 
 ### 1.2 Constants
 
 | Constant | Value | Purpose |
 |---|---|---|
-| `E_UNAUTHORIZED` | `0` | Abort code when the transaction sender is not the `owner` of the object being modified. Used by both `register_agent` (sender must equal the `owner` argument) and `revoke_agent` (sender must equal the stored `agent.owner`). |
-| `E_AGENT_INACTIVE` | `1` | Abort code returned by `assert_active` when `agent.active == false`. This is the code a caller will see when it tries to act on behalf of a revoked agent and uses the guard function. |
-| `E_INVALID_API_KEY_HASH` | `2` | Abort code when `register_agent` receives an empty `api_key_hash`. Empty hashes are rejected because an empty vector is indistinguishable from "no key bound". |
+| `MAX_METADATA_LEN` | `512` | Upper bound on the metadata URI, so registration gas cannot be griefed by an unbounded string. |
 
-Note that codes are module-local: `E_UNAUTHORIZED` is `0` in **both** modules but refers to different authorization rules. Abort messages must therefore always be interpreted together with the failing module address.
+### 1.3 Abort codes
 
-### 1.3 Structures
+| Code | Name | Raised when |
+|---|---|---|
+| `1` | `ENotAdmin` | Declared but **never used** in this version: every admin path takes `&AdminCap` instead of comparing an address, so the compiler warns `WC09011` (unused constant). It is documented here because the code declares it. |
+| `2` | `EAgentRevoked` | `assert_active` (and therefore `record_action`, `bind_identity` and every proof path) is called on a revoked identity. |
+| `3` | `EMetadataTooLong` | Metadata URI is empty or longer than `MAX_METADATA_LEN`. |
+| `4` | `EInvalidAgent` | `register_agent` received the zero address as the operational agent. |
+| `5` | `ENotOwner` | `revoke_agent_as_owner` caller is not `identity.owner`. |
+| `6` | `ERegistryOverflow` | `total_agents` would exceed `u64` (guard `registry.total_agents < 0xFFFF_FFFF_FFFF_FFFF`). |
 
-#### `Agent`
+Codes are module-local: `1` here is `ENotAdmin`, while `1` in `spending_policy` is `ENotAgent`. Abort codes must always be read with the failing module.
+
+### 1.4 Structures
+
+#### `AdminCap`
 
 ```move
-public struct Agent has key, store {
+public struct AdminCap has key, store { id: UID }
+```
+
+Governance capability, minted **once** in `init` to the publisher. `key, store` only: it cannot be copied and cannot be dropped. It is a *separate type* from `spending_policy::AdminCap` — the two packages' admin paths are independent capabilities by design, and neither can substitute for the other (§6.1).
+
+#### `AgentRegistry`
+
+```move
+public struct AgentRegistry has key {
     id: UID,
+    total_agents: u64,
+    governor: address,
+}
+```
+
+Shared in `init`. The global id counter (`agent_id` of a new identity is `total_agents + 1`) and the recorded governor (the publisher). `total_agents` is monotone; ids are never reused.
+
+#### `AgentIdentity`
+
+```move
+public struct AgentIdentity has key {
+    id: UID,
+    agent_id: u64,
     owner: address,
-    api_key_hash: vector<u8>,
-    active: bool,
+    agent: address,
+    metadata_uri: String,
+    reputation: u64,
+    created_ms: u64,
+    updated_ms: u64,
+    revoked: bool,
 }
 ```
 
 | Field | Type | Meaning |
 |---|---|---|
-| `id` | `UID` | Sui object identity. Read externally with `object::id(&agent)`. |
-| `owner` | `address` | Principal authorized to revoke the agent. Set once at registration and never modified afterwards. |
-| `api_key_hash` | `vector<u8>` | Hash of the off-chain API key bound to this agent. The hashing function is not constrained by the contract — see the TODO below. |
-| `active` | `bool` | `true` while the agent may operate; `false` after `revoke_agent`. |
+| `id` | `UID` | Sui object identity; read externally with `object::id`. |
+| `agent_id` | `u64` | Sequential registry id, stable for the object's life. This is the value a policy stores when it is bound. |
+| `owner` | `address` | Governing address: the `register_agent` sender. Required by `revoke_agent_as_owner`. |
+| `agent` | `address` | Operational address allowed to spend under a policy. Set once; immutable, so a rotated key needs a new identity on purpose. |
+| `metadata_uri` | `String` | Off-chain metadata pointer (name, capabilities, public-key location). 1–512 bytes. |
+| `reputation` | `u64` | `+1` per `record_action`, decremented by the governor through `penalize`. Self-reported (§14.2). |
+| `created_ms`, `updated_ms` | `u64` | Registration and last-metadata-update timestamps from the native `Clock`. |
+| `revoked` | `bool` | One-way kill switch. There is no `unrevoke`. |
 
-**Abilities:** `key` (it is a Sui object with a `UID`) and `store` (it can be embedded in other objects and moved with `transfer::public_transfer`). It has **no `copy`** (an agent identity cannot be duplicated, so the `active` flag has exactly one authoritative instance) and **no `drop`** (it cannot be silently discarded, which keeps the audit trail intact — a revoked agent still exists on-chain). The `store` ability is analysed in §6 and §8.
+**Abilities:** `key` only. No `store`: the identity cannot be moved by third-party code with `public_transfer`, and no external module can wrap it. No `copy` (exactly one authoritative instance) and no `drop` (a revoked identity stays on-chain as an audit record). All fields are private; `register_agent` is the only constructor.
 
-All fields are private to the module. There is no public constructor, no public setter, and no `transfer_to_object`-style embedding path: the only way to obtain an `Agent` is `register_agent`. The module has no `init` function and no one-time witness (§6.3).
+### 1.5 Events
 
-`[TODO: Clarificar con equipo]` The contract does not specify which hash function or encoding `api_key_hash` uses (SHA-256? Keccak? hex or raw bytes?). Off-chain components must agree; a mismatch would only affect verifiability of the key binding, not the policy checks.
-
-### 1.4 Events
-
-All events are declared `has copy, drop` and emitted with `sui::event::emit`.
-
-#### `AgentRegistered`
-
-```move
-public struct AgentRegistered has copy, drop {
-    agent_id: ID,
-    owner: address,
-    api_key_hash: vector<u8>,
-}
-```
-
-| Field | Type | Meaning |
+| Event | Fields | Emitted by |
 |---|---|---|
-| `agent_id` | `ID` | ID of the newly created `Agent`. This is the value an integrator must pass as `agent_id` when creating a `SpendingPolicy`. |
-| `owner` | `address` | Principal that owns the new agent. |
-| `api_key_hash` | `vector<u8>` | The same hash stored in the object, republished so indexers do not need to fetch the object. Note that this puts the fingerprint in permanent, cheap-to-scan public event history. |
+| `AgentRegistered` | `agent_id, owner, agent, metadata_uri, at_ms` | `register_agent` |
+| `AgentMetadataUpdated` | `agent_id, metadata_uri, at_ms` | `update_metadata` |
+| `AgentRevoked` | `agent_id, owner, agent, at_ms` | `revoke_agent`, `revoke_agent_as_owner` |
+| `AgentAction` | `agent_id, kind, amount, recipient, at_ms` | `record_action` |
+| `AgentPenalized` | `agent_id, amount, reputation_after, at_ms` | `penalize` |
 
-#### `AgentRevoked`
+All are `has copy, drop` and emitted with `sui::event::emit`.
+
+### 1.6 `init`
 
 ```move
-public struct AgentRevoked has copy, drop {
-    agent_id: ID,
-    owner: address,
-}
+fun init(ctx: &mut TxContext)
 ```
 
-| Field | Type | Meaning |
+Creates `AgentRegistry { total_agents: 0, governor: ctx.sender() }`, shares it, and transfers a fresh `AdminCap` to the publisher. Runs exactly once, at publish. The test runner does not execute `init`, which is why the module ships two `#[test_only]` constructors (§1.8).
+
+### 1.7 Lifecycle functions
+
+#### `register_agent`
+
+```move
+public fun register_agent(
+    registry: &mut AgentRegistry,
+    agent: address,
+    metadata_uri: String,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): u64
+```
+
+Permissionless by design: creating an identity grants **no** spending rights, because a policy must be explicitly bound to it by an admin (`spending_policy::bind_identity`). `owner` is the sender.
+
+Pre-conditions: `agent != @0x0` (`EInvalidAgent`), `0 < len(metadata_uri) <= 512` (`EMetadataTooLong`), counter below `u64` max (`ERegistryOverflow`).
+
+Effects: `total_agents += 1`; a new `AgentIdentity` with `owner = ctx.sender()`, `reputation = 0`, `revoked = false`, both timestamps `clock.timestamp_ms()`; `AgentRegistered` emitted; the identity is **shared**; the assigned `agent_id` is returned.
+
+#### `update_metadata`
+
+```move
+public fun update_metadata(_admin: &AdminCap, identity: &mut AgentIdentity, metadata_uri: String, clock: &Clock)
+```
+
+Admin only. Refuses on a revoked identity (`EAgentRevoked`) — revocation is terminal, so post-revocation edits would rewrite history. Validates the URI (`EMetadataTooLong`), writes `metadata_uri` and `updated_ms`, emits `AgentMetadataUpdated`.
+
+#### `revoke_agent`
+
+```move
+public fun revoke_agent(_admin: &AdminCap, identity: &mut AgentIdentity, clock: &Clock)
+```
+
+The admin kill switch. **Idempotent**: if already revoked it returns without aborting, so a retried incident-response transaction cannot fail. Otherwise sets `revoked = true` and emits `AgentRevoked`. Irreversible.
+
+#### `revoke_agent_as_owner`
+
+```move
+public fun revoke_agent_as_owner(identity: &mut AgentIdentity, clock: &Clock, ctx: &TxContext)
+```
+
+Owner path, for when the owner does not hold the `AdminCap` (custody or multisig). Asserts `ctx.sender() == identity.owner` (`ENotOwner`), then behaves exactly like `revoke_agent`, including idempotence. The identity is shared, so this field check — not object ownership — is what authenticates the caller.
+
+#### `record_action`
+
+```move
+public fun record_action(identity: &mut AgentIdentity, kind: String, amount: u64, recipient: address, clock: &Clock)
+```
+
+Records an action (a payment, an approval, …), `assert_active` first (`EAgentRevoked`), then `reputation += 1` and `AgentAction` emitted. **Deliberately takes no `&AdminCap`** and performs no sender check: it is permissionless (§14.2).
+
+#### `penalize`
+
+```move
+public fun penalize(_admin: &AdminCap, identity: &mut AgentIdentity, amount: u64, clock: &Clock)
+```
+
+Admin only. `reputation = max(0, reputation - amount)` (saturating, no underflow), emits `AgentPenalized` with `reputation_after`. The capability replaced an earlier `by: address` argument that was attacker-controlled and therefore spoofable.
+
+### 1.8 Guards and read-only accessors
+
+| Function | Signature | Semantics |
 |---|---|---|
-| `agent_id` | `ID` | ID of the revoked `Agent`. |
-| `owner` | `address` | Current owner (the sender that performed the revocation). |
+| `assert_active` | `(identity: &AgentIdentity)` | Aborts `EAgentRevoked` when revoked. The kill-switch entry point called by `spending_policy`. |
+| `verify_agent` | `(identity: &AgentIdentity): bool` | `!revoked`. |
+| `is_agent_active` | `(identity: &AgentIdentity): bool` | Alias of `verify_agent`, kept for the firewall's call sites. |
+| `agent_id` / `owner_of` / `agent_of` | views | `u64` id, governing address, operational address. |
+| `reputation` / `metadata_uri` | views | `u64`, `String`. |
+| `is_revoked` / `created_ms` / `updated_ms` | views | `bool`, `u64`, `u64`. |
+| `total_agents` / `governor` | views on `&AgentRegistry` | Counter and governor address. |
 
-There is no event for "reactivation" because no reactivation path exists (§12, item 4).
+Private helper: `is_valid_metadata(&String): bool` — `0 < length <= MAX_METADATA_LEN`.
 
-### 1.5 `register_agent`
-
-```move
-public entry fun register_agent(
-    owner: address,
-    api_key_hash: vector<u8>,
-    ctx: &mut TxContext
-)
-```
-
-**Parameters**
-
-| Name | Type | Description |
-|---|---|---|
-| `owner` | `address` | Principal that will own the new `Agent`. Must equal `tx_context::sender(ctx)`. |
-| `api_key_hash` | `vector<u8>` | Non-empty hash of the agent's off-chain API key. |
-| `ctx` | `&mut TxContext` | Supplies the new object's `UID` and the transaction sender. |
-
-**Returns:** nothing. The object is transferred to `owner` with `transfer::public_transfer`.
-
-**Pre-conditions**
-
-1. `tx_context::sender(ctx) == owner`.
-2. `vector::length(&api_key_hash) > 0`.
-
-**Post-conditions**
-
-1. A new `Agent { owner, api_key_hash, active: true }` exists and is owned by `owner`.
-2. `AgentRegistered { agent_id, owner, api_key_hash }` is emitted, where `agent_id = object::id(&agent)`.
-3. No other object is read or written.
-
-**Aborts:** `E_UNAUTHORIZED (0)` if the sender is not `owner`; `E_INVALID_API_KEY_HASH (2)` if the hash is empty.
-
-**Notes:** the function is `public entry`, so it is callable both from a programmable transaction block and from other Move modules. Registering twice with the same hash creates two independent agents; the contract does not enforce uniqueness of `api_key_hash` (§12, item 9).
-
-### 1.6 `revoke_agent`
-
-```move
-public entry fun revoke_agent(agent: &mut Agent, ctx: &TxContext)
-```
-
-**Parameters**
-
-| Name | Type | Description |
-|---|---|---|
-| `agent` | `&mut Agent` | The object to deactivate. Must be owned by the sender. |
-| `ctx` | `&TxContext` | Supplies the sender for the authorization check. |
-
-**Returns:** nothing.
-
-**Pre-conditions**
-
-1. The transaction sender owns the `Agent` object (enforced by Sui's object model, §5).
-2. `tx_context::sender(ctx) == agent.owner`.
-
-**Post-conditions**
-
-1. `agent.active == false`.
-2. `AgentRevoked { agent_id, owner }` is emitted.
-3. `owner` and `api_key_hash` are unchanged; the object is not destroyed or transferred.
-
-**Aborts:** `E_UNAUTHORIZED (0)` if the sender is not `agent.owner`.
-
-**Notes:** the function is idempotent in effect — calling it twice leaves `active == false` and emits `AgentRevoked` twice. It is irreversible: no code path sets `active` back to `true`.
-
-### 1.7 `verify_agent`
-
-```move
-public fun verify_agent(agent: &Agent): bool
-```
-
-**Parameters:** `agent: &Agent` — the object to inspect.
-**Returns:** `agent.active`.
-**Pre-conditions / post-conditions:** none. Pure read; cannot abort, cannot change state.
-**Notes:** this is the function another module should call if it wants to branch on the flag rather than abort.
-
-### 1.8 `assert_active`
-
-```move
-public fun assert_active(agent: &Agent)
-```
-
-**Parameters:** `agent: &Agent` — the object to check.
-**Returns:** nothing.
-**Pre-conditions:** `agent.active == true`.
-**Post-conditions:** none. Pure guard.
-**Aborts:** `E_AGENT_INACTIVE (1)` if the agent is revoked.
-**Notes:** this is the guard a policy module should call before approving a spend. In this version `spending_policy` does **not** call it (§3.2). The function has no caller anywhere in the package.
-
-### 1.9 Read-only accessors
-
-```move
-public fun owner(agent: &Agent): address
-public fun api_key_hash(agent: &Agent): &vector<u8>
-public fun active(agent: &Agent): bool
-```
-
-| Function | Returns | Notes |
-|---|---|---|
-| `owner` | `address` | The principal that can revoke. |
-| `api_key_hash` | `&vector<u8>` | A reference, so callers cannot consume the stored vector. |
-| `active` | `bool` | Identical to `verify_agent`; `active` is the field-style name, `verify_agent` the predicate-style name. |
-
-All three are pure reads: they cannot abort and cannot mutate.
+Test-only: `share_registry_for_testing(ctx)` builds and shares a registry; `mint_admin_for_testing(ctx)` mints an `AdminCap`. Both exist because the runner skips `init`.
 
 ---
 
 ## 2. `spending_policy.move`
 
-### 2.1 Purpose
+### 2.1 Purpose and the two settlement paths
 
-This module answers the other question: *how much may this agent move, and to whom?* An autonomous agent with a funded wallet is an unbounded liability. A `SpendingPolicy` turns it into a bounded one by binding three limits to an agent ID: a per-transaction ceiling, a rolling 24-hour budget and an explicit allowlist of recipients. It solves three problems at once:
+`SpendingPolicy<T>` is the per-agent rulebook: per-transaction cap, 24 h budget, recipient allowlist, reversible pause flag, irreversible revoke latch, and a monotone `nonce`. `T` is a phantom type parameter, so the policy is *generic over the asset* rather than hard-wired to Circle's USDC package (`0xdba34672…::usdc::USDC` on mainnet, `0xa1ec7fc0…::usdc::USDC` on testnet).
 
-- **Loss limitation** — a compromised or hallucinating agent cannot drain the wallet in a single transfer, and cannot exceed the daily budget across many transfers.
-- **Blast-radius control** — money can only reach payees a human added. An empty allowlist pays no one, because the check fails closed.
-- **Accounting** — every approval charges the daily counter and emits an event, so what the principal sees matches what the policy authorised.
+**Path 1 — `check_and_update`, the atomic gate.** It validates the spend and debits the window in one call. It is meant to run in the same PTB as the coin movement:
 
-The module holds no funds and moves no coins. It is a decision point plus a ledger that the payment path is expected to consult (§12, item 2, documents what happens when it is skipped).
+```
+PTB: [ spending_policy::check_and_update(policy, amount, recipient, clock, ctx) ,
+       coin::split(&mut coin, amount),
+       transfer::public_transfer(part, recipient) ]
+```
+
+An abort in the gate reverts the split and the transfer with it. This is the only on-chain mechanism in the package that makes a payment impossible without authorization, and it is the mechanism the current firewall uses. The function signature is deliberately unchanged from the frozen client contract (`firewall/src/sui/contracts.ts`), which is why this path checks the policy's own controls only.
+
+**Path 2 — `generate_approval_proof`, the capability.** Issues an `ApprovalProof` object after the *same* controls plus the identity binding and kill switch. An off-chain settlement service can require the proof before releasing funds; `consume_approval_proof` burns it. The budget is debited at **issuance**, so an unused proof cannot double-spend the window. This path is an attestation, not a transfer restriction — see §8 and §14.1.
+
+The identity-aware variant `check_and_update_with_identity` closes the gap on path 1: same controls plus `assert_identity_binding`. It is the recommended entry point for the Q1 2027 integration and requires no further `.move` change.
 
 ### 2.2 Constants
 
 | Constant | Value | Purpose |
 |---|---|---|
-| `MS_PER_DAY` | `86_400_000` | Length of the budget window in milliseconds. Used in `reset_daily_if_needed`: the daily counter resets when `now >= last_reset_timestamp + MS_PER_DAY`. |
-| `E_UNAUTHORIZED` | `0` | Sender is not `policy.owner`. Raised by `add_recipient` (and by any future admin function). |
-| `E_AGENT_MISMATCH` | `1` | `agent_id` argument does not equal `policy.agent_id`. Prevents a policy from authorising a different agent. |
-| `E_MAX_PER_TX_EXCEEDED` | `2` | `amount_usdc > max_per_tx_usdc`. |
-| `E_DAILY_BUDGET_EXCEEDED` | `3` | `daily_spent_usdc + amount_usdc > daily_budget_usdc` after the window reset. |
-| `E_RECIPIENT_NOT_ALLOWED` | `4` | Recipient is not in `allowed_recipients`. This is also the code returned when the allowlist is empty, because an empty list contains no recipient (fail-closed). |
-| `E_INVALID_AMOUNT` | `5` | `amount_usdc == 0`. Zero-value transfers are rejected so that a "successful" evaluation always corresponds to a real charge. |
-| `E_INVALID_RECIPIENT` | `6` | `vector::length(&recipient) == 0` in either `add_recipient` or `evaluate_transfer`. |
-| `E_ARITHMETIC_OVERFLOW` | `7` | Intended as an overflow guard on `daily_spent_usdc + amount_usdc`. **Unreachable in this version:** the Move `+` operator aborts with the VM arithmetic error before the guard is evaluated (see §2.7 and §12, item 5). |
+| `DAY_MS` | `86_400_000` | Length of the daily window. |
+| `MAX_RECIPIENTS` | `128` | Hard cap on the allowlist, bounding the gas of every check. |
 
-### 2.3 Structures
+### 2.3 Abort codes
 
-#### `SpendingPolicy`
+| Code | Name | Raised when |
+|---|---|---|
+| `1` | `ENotAgent` | `ctx.sender() != policy.agent` on a spend or proof path. |
+| `2` | `EExceedsPerTx` | `amount > max_per_tx`, or `max_per_tx == 0` in `create_policy` / `set_limits`. |
+| `3` | `EExceedsDaily` | `max_per_tx > max_daily` in configuration, or `window_spent > max_daily`, or `amount > max_daily - window_spent`. |
+| `4` | `ERecipientNotAllowed` | `whitelist_required` and the recipient is not in `allowed_recipients`. |
+| `5` | `EPolicyPaused` | The policy is paused (reversible freeze). |
+| `6` | `EPolicyRevoked` | The policy is revoked; also raised by `bind_identity`, `add_recipient`, `remove_recipient`, `set_limits`, `pause_*` and `unpause_*` on a revoked policy. |
+| `7` | `EInvalidAmount` | `amount == 0`. |
+| `8` | `EZeroAddress` | Zero address as `agent` (creation) or as `recipient` (allowlist/check). |
+| `9` | `ENotOwner` | Owner-gated pause/unpause caller is not `policy.owner`. |
+| `10` | `EProofExpired` | `consume_approval_proof` after expiry; `expire_approval_proof` before expiry. |
+| `11` | `EIdentityMismatch` | Bound id differs from the supplied identity's, or the identity's `agent` is not `policy.agent`. |
+| `12` | `ETooManyRecipients` | Allowlist already holds `MAX_RECIPIENTS`. |
+| `13` | `EIdentityNotBound` | Proof or identity-aware check on a policy with `identity_bound == false`. |
+
+Note `EProofExpired` is used with **opposite** comparisons by `consume_approval_proof` (`now <= expires_at`) and `expire_approval_proof` (`now > expires_at`), so the same code reports "too late" and "too early". Callers must read it with the called function.
+
+### 2.4 Structures
+
+#### `AdminCap`
 
 ```move
-public struct SpendingPolicy has key, store {
+public struct AdminCap has key, store { id: UID }
+```
+
+Minted once in `spending_policy::init` to the publisher. A distinct type from `agent_identity::AdminCap`; holding one confers nothing in the other module.
+
+#### `SpendingPolicy<phantom T>`
+
+```move
+public struct SpendingPolicy<phantom T> has key {
     id: UID,
-    agent_id: ID,
     owner: address,
-    max_per_tx_usdc: u64,
-    daily_budget_usdc: u64,
-    daily_spent_usdc: u64,
-    last_reset_timestamp: u64,
-    allowed_recipients: vector<vector<u8>>,
-}
-```
-
-| Field | Type | Meaning |
-|---|---|---|
-| `id` | `UID` | Sui object identity. |
-| `agent_id` | `ID` | ID of the `Agent` object this policy governs. Stored as a bare `ID`; the `Agent` object itself is **not** referenced or held. |
-| `owner` | `address` | Address authorised to add recipients. Set to the `create_policy` sender. |
-| `max_per_tx_usdc` | `u64` | Per-transaction ceiling, in USDC base units. |
-| `daily_budget_usdc` | `u64` | Rolling 24-hour ceiling, in USDC base units. |
-| `daily_spent_usdc` | `u64` | Amount charged in the current window. Only `evaluate_transfer` writes it. |
-| `last_reset_timestamp` | `u64` | Window anchor, milliseconds since the Unix epoch, as reported by the Sui `Clock`. |
-| `allowed_recipients` | `vector<vector<u8>>` | Allowlist of recipient identifiers. Each entry is an opaque byte string. Empty list = deny all. |
-
-**Abilities:** `key`, `store`. No `copy` — a policy cannot be duplicated, which matters because duplicating a policy would clone a budget and therefore multiply the agent's allowance. No `drop` — a policy cannot be silently destroyed, which keeps the audit trail and the accounting history intact. Consequences of `store` for wrapping, transferability and upgradeability are in §6 and §8.
-
-All fields are private. There is no public constructor apart from `create_policy`, and no public setter for any limit, which is why limits cannot be changed after creation (§12, item 3).
-
-`[TODO: Clarificar con equipo]` The canonical encoding of an `allowed_recipients` entry is explicitly left to the integrator ("canonical encoding decided by the integrator" in the source comments). The contract compares bytes only, with no normalisation and no length validation. If the off-chain system ever changes encoding (hex string vs. raw 20/32 bytes vs. a payment-rail account ID), previously added entries silently stop matching — and a differently-encoded form of the *same* payee is treated as a different payee.
-
-`[TODO: Clarificar con equipo]` `amount_usdc` is documented as "USDC base units" but the contract has no notion of the coin type, decimals or denomination (it never imports `sui::coin`). Whether "base unit" means 10⁶ per USDC (Sui-native USDC) is an integration assumption, not an on-chain invariant.
-
-### 2.4 Events
-
-All events are `has copy, drop`.
-
-#### `PolicyCreated`
-
-```move
-public struct PolicyCreated has copy, drop {
-    policy_id: ID,
-    agent_id: ID,
-    owner: address,
-    max_per_tx_usdc: u64,
-    daily_budget_usdc: u64,
+    agent: address,
+    agent_identity_id: u64,
+    identity_bound: bool,
+    max_per_tx: u64,
+    max_daily: u64,
+    total_spent: u64,
+    window_start_ms: u64,
+    window_spent: u64,
+    allowed_recipients: vector<address>,
+    whitelist_required: bool,
+    paused: bool,
+    revoked: bool,
+    nonce: u64,
 }
 ```
 
 | Field | Meaning |
 |---|---|
-| `policy_id` | ID of the new `SpendingPolicy`. |
-| `agent_id` | Agent the policy is bound to (as supplied by the caller; not validated against a real `Agent`). |
-| `owner` | Sender of `create_policy`. |
-| `max_per_tx_usdc` | Per-transaction ceiling at creation. |
-| `daily_budget_usdc` | Daily budget at creation. |
+| `owner` | `create_policy` caller; authenticates `pause_policy_as_owner` / `unpause_policy_as_owner`. |
+| `agent` | Operational address authorized to spend; compared with `ctx.sender()` and with `identity.agent`. |
+| `agent_identity_id` | Bound identity id, `0` until `bind_identity`. |
+| `identity_bound` | `true` once bound. Proof and identity-aware paths fail closed without it. |
+| `max_per_tx`, `max_daily` | Limits in micro-units of `T` (USDC: 6 decimals). `max_per_tx <= max_daily` is validated on every write. |
+| `total_spent` | Lifetime spend (never reset). |
+| `window_start_ms`, `window_spent` | Current 24 h window anchor and spend inside it. |
+| `allowed_recipients` | Allowlist, `<= 128` entries, duplicate-free. |
+| `whitelist_required` | When true, a recipient outside the list aborts (`ERecipientNotAllowed`). |
+| `paused` | Reversible freeze (D14): no approval is issued while set. |
+| `revoked` | Irreversible kill switch; `revoke` also zeroes both limits. |
+| `nonce` | Incremented per issued proof; makes every proof unique. |
 
-#### `RecipientAdded`
+**Abilities:** `key` only. The `phantom T` is not stored, so no `Coin` or balance is touched. Shared object, not owned.
+
+#### `ApprovalProof`
 
 ```move
-public struct RecipientAdded has copy, drop {
+public struct ApprovalProof has key {
+    id: UID,
     policy_id: ID,
-    recipient: vector<u8>,
+    policy_nonce: u64,
+    agent_id: u64,
+    agent: address,
+    amount: u64,
+    recipient: address,
+    issued_at_ms: u64,
+    expires_at_ms: u64,
 }
 ```
 
-| Field | Meaning |
-|---|---|
-| `policy_id` | Policy whose allowlist changed. |
-| `recipient` | The identifier appended to the allowlist. |
+`key` **without `drop`**: it cannot be silently discarded. The caller must either transfer it to the settlement service or destroy it through `consume_approval_proof` / `expire_approval_proof`, which keeps settlement auditable. It holds a copy of `policy_id` (an `ID`, not a reference), so the proof remains verifiable after transfer.
 
-Emitted only when the entry is actually new; a duplicate `add_recipient` call emits nothing.
+### 2.5 Events
 
-#### `TransferApproved`
+| Event | Fields | Emitted by |
+|---|---|---|
+| `PolicyCreated` | `policy_id, owner, agent, max_per_tx, max_daily, whitelist_required` | `create_policy` |
+| `RecipientAdded` | `policy_id, recipient, allowlist_size` | `add_recipient` |
+| `RecipientRemoved` | `policy_id, recipient, allowlist_size` | `remove_recipient` |
+| `LimitsUpdated` | `policy_id, max_per_tx, max_daily` | `set_limits` |
+| `PolicyRevoked` | `policy_id, agent` | `revoke` |
+| `PolicyPaused` / `PolicyUnpaused` | `policy_id` | `pause_*` / `unpause_*` |
+| `IdentityBound` | `policy_id, agent_id` | `bind_identity` |
+| `SpendApproved` | `policy_id, agent, amount, recipient, window_spent, nonce` | `validate_and_debit` (both settlement paths) |
+| `ApprovalProofIssued` | `policy_id, proof_id, agent_id, amount, recipient, expires_at_ms, nonce` | `generate_approval_proof` |
+| `ApprovalProofConsumed` | `policy_id, proof_id, amount, recipient` | `consume_approval_proof` |
+| `ApprovalProofExpired` | `policy_id, proof_id` | `expire_approval_proof` |
+
+All are `has copy, drop`. `SpendApproved` on the proof path carries the *pre-increment* nonce; `ApprovalProofIssued` carries the incremented one.
+
+### 2.6 `init`
 
 ```move
-public struct TransferApproved has copy, drop {
-    policy_id: ID,
-    agent_id: ID,
-    recipient: vector<u8>,
-    amount_usdc: u64,
-    daily_spent_usdc: u64,
-    timestamp_ms: u64,
-}
+fun init(ctx: &mut TxContext)
 ```
 
-| Field | Meaning |
-|---|---|
-| `policy_id` | Policy that approved. |
-| `agent_id` | Agent the approval is attributed to. |
-| `recipient` | Approved recipient identifier. |
-| `amount_usdc` | Approved amount. |
-| `daily_spent_usdc` | Counter **after** the charge (includes this transfer). |
-| `timestamp_ms` | `clock::timestamp_ms(clock)` at evaluation time. |
+Transfers a fresh `AdminCap` to the publisher. Nothing else: policies are created explicitly, one per agent.
 
-This is the only event that represents a spend. Nothing in the package binds it to a later coin movement (§12, item 2).
+### 2.7 Admin configuration
 
-There is no `RecipientRemoved`, `LimitsUpdated` or `PolicyPaused` event because those functions do not exist in this version.
+| Function | Signature (abridged) | Behaviour and aborts |
+|---|---|---|
+| `create_policy<T>` | `(_admin: &AdminCap, agent, max_per_tx, max_daily, whitelist_required, clock, ctx)` | Validates `agent != 0` (`EZeroAddress`), `max_per_tx > 0` (`EExceedsPerTx`), `max_per_tx <= max_daily` (`EExceedsDaily`). `owner = ctx.sender()`, `identity_bound = false`, empty allowlist, `paused = revoked = false`, `window_start_ms = now`. Emits `PolicyCreated`, shares the object. |
+| `bind_identity<T>` | `(_admin: &AdminCap, policy, identity: &AgentIdentity, ctx)` | Refuses on `revoked` (`EPolicyRevoked`); requires `identity.agent_of() == policy.agent` (`EIdentityMismatch`); calls `agent_identity::assert_active` (propagates `EAgentRevoked`); stores `agent_identity_id` and sets `identity_bound = true`; emits `IdentityBound`. |
+| `add_recipient<T>` | `(_admin: &AdminCap, policy, recipient)` | Refuses on `revoked`; rejects `@0x0` (`EZeroAddress`); **idempotent** for an existing entry; enforces `MAX_RECIPIENTS` (`ETooManyRecipients`); appends; emits `RecipientAdded`. |
+| `remove_recipient<T>` | `(_admin: &AdminCap, policy, recipient)` | Refuses on `revoked`; `swap_remove` by index, **order not preserved**; silently no-ops when absent; emits `RecipientRemoved` only on removal. |
+| `set_limits<T>` | `(_admin: &AdminCap, policy, max_per_tx, max_daily)` | Refuses on `revoked` — a kill switch must not be reversible by resetting limits. Re-validates both invariants. Does **not** clamp `window_spent`: lowering `max_daily` below the current `window_spent` leaves the policy unable to spend until the window rolls (the `window_spent <= max_daily` assertion in `validate_and_debit` fires). |
+| `revoke<T>` | `(_admin: &AdminCap, policy)` | Idempotent latch: `revoked = true`, `max_daily = 0`, `max_per_tx = 0`, emits `PolicyRevoked`. Irreversible. |
+| `pause_policy<T>` | `(_admin: &AdminCap, policy)` | Reversible freeze via `pause_internal`: refuses on `revoked`, sets `paused = true`, emits `PolicyPaused`. Limits untouched. |
+| `pause_policy_as_owner<T>` | `(policy, ctx)` | Same effect, authenticated by `ctx.sender() == policy.owner` (`ENotOwner`). Exists so an owner whose cap is held by custody/multisig can still stop spending. |
+| `unpause_policy<T>` | `(_admin: &AdminCap, policy)` | Refuses on `revoked` (`EPolicyRevoked`), clears `paused`, emits `PolicyUnpaused`. |
+| `unpause_policy_as_owner<T>` | `(policy, ctx)` | Owner path, same restrictions. |
 
-### 2.5 `create_policy`
+`pause_internal<T>` is private and shared by both pause entry points.
+
+### 2.8 Settlement path 1 — `check_and_update` and `check_and_update_with_identity`
 
 ```move
-public entry fun create_policy(
-    agent_id: ID,
-    max_per_tx_usdc: u64,
-    daily_budget_usdc: u64,
-    clock: &Clock,
-    ctx: &mut TxContext
+public fun check_and_update<T>(
+    policy: &mut SpendingPolicy<T>, amount: u64, recipient: address,
+    clock: &Clock, ctx: &TxContext,
+)
+
+public fun check_and_update_with_identity<T>(
+    policy: &mut SpendingPolicy<T>, identity: &AgentIdentity, amount: u64,
+    recipient: address, clock: &Clock, ctx: &TxContext,
 )
 ```
 
-**Parameters**
+Order of checks:
 
-| Name | Type | Description |
+| # | Assertion | Abort |
 |---|---|---|
-| `agent_id` | `ID` | ID of the `Agent` this policy governs. Not validated (§12, item 6). |
-| `max_per_tx_usdc` | `u64` | Per-transaction ceiling, USDC base units. |
-| `daily_budget_usdc` | `u64` | Daily budget, USDC base units. |
-| `clock` | `&Clock` | Sui system clock (`0x6`, shared immutable object). `&Clock` is the only usable form: the framework provides no mutable or consumable handle to it. |
-| `ctx` | `&mut TxContext` | The sender becomes the policy `owner`. |
+| 1 | `ctx.sender() == policy.agent` | `ENotAgent` (1) |
+| 2 | *(identity variant only)* `identity_bound`, bound id matches, `identity.agent == policy.agent` | `EIdentityNotBound` (13) / `EIdentityMismatch` (11) |
+| 3 | *(identity variant only)* `agent_identity::assert_active(identity)` — **last**, so a revoked agent always aborts here | `EAgentRevoked` (2, from `agent_identity`) |
+| 4 | `!revoked` | `EPolicyRevoked` (6) |
+| 5 | `!paused` | `EPolicyPaused` (5) |
+| 6 | `amount > 0` | `EInvalidAmount` (7) |
+| 7 | `recipient != @0x0` | `EZeroAddress` (8) |
+| 8 | window roll: `now >= window_start_ms + DAY_MS` → `window_start_ms = now`, `window_spent = 0` | — (unchecked add; unreachable overflow, §14.4) |
+| 9 | `amount <= max_per_tx` | `EExceedsPerTx` (2) |
+| 10 | `window_spent <= max_daily` then `amount <= max_daily - window_spent` | `EExceedsDaily` (3) |
+| 11 | if `whitelist_required`: `allowed_recipients.contains(&recipient)` | `ERecipientNotAllowed` (4) |
 
-**Returns:** nothing. The policy is transferred to the sender.
+On success: `window_spent += amount`, `total_spent += amount`, `SpendApproved` emitted. The budget is debited **before** the coin moves in the PTB; an abort anywhere later in the PTB reverts the debit too.
 
-**Pre-conditions:** none enforced by the contract. Specifically it does **not** check that `agent_id` refers to an existing `Agent` object, that `max_per_tx_usdc > 0`, or that `daily_budget_usdc >= max_per_tx_usdc`.
+### 2.9 Settlement path 2 — the `ApprovalProof` lifecycle
 
-**Post-conditions**
-
-1. A new `SpendingPolicy` exists with `owner = sender`, `daily_spent_usdc = 0`, `last_reset_timestamp = clock::timestamp_ms(clock)`, and an empty `allowed_recipients`.
-2. `PolicyCreated` is emitted.
-3. The policy is transferred to the sender.
-
-**Aborts:** none of its own. Only framework aborts (e.g. invalid clock usage) can occur.
-
-**Notes:** an empty allowlist is fail-closed, so a fresh policy authorises nothing until `add_recipient` is called. This is deliberate: a policy that was created and never configured is inert rather than permissive. Because nothing prevents `max_per_tx_usdc == 0` or `daily_budget_usdc < max_per_tx_usdc`, a misconfigured policy can also be inert or effectively budget-capped (§12, item 6).
-
-### 2.6 `add_recipient`
+#### `generate_approval_proof`
 
 ```move
-public entry fun add_recipient(
-    policy: &mut SpendingPolicy,
-    recipient: vector<u8>,
-    ctx: &TxContext
-)
+public fun generate_approval_proof<T>(
+    policy: &mut SpendingPolicy<T>, identity: &AgentIdentity, amount: u64,
+    recipient: address, validity_ms: u64, clock: &Clock, ctx: &mut TxContext,
+): ApprovalProof
 ```
 
-**Parameters**
+Runs the same control sequence as `check_and_update_with_identity` (sender, binding, kill switch, policy state, budget, allowlist), debits the window via `validate_and_debit`, increments `policy.nonce`, then builds the proof with `policy_id`, `policy_nonce`, `agent_id = policy.agent_identity_id`, `agent = ctx.sender()`, `amount`, `recipient`, `issued_at_ms = now`, `expires_at_ms = now + validity_ms`. Emits `SpendApproved` then `ApprovalProofIssued`, and returns the proof.
 
-| Name | Type | Description |
-|---|---|---|
-| `policy` | `&mut SpendingPolicy` | Policy to modify. |
-| `recipient` | `vector<u8>` | Recipient identifier. Must be non-empty. Encoding is integrator-defined ([TODO] in §2.3). |
-| `ctx` | `&TxContext` | Supplies the sender for the authorization check. |
+`validity_ms` is **not** validated: `0` yields a proof that is already expired at settlement, and `now + validity_ms` is an unchecked add (§14.4). Budget spent on an unused or expired proof is not refunded — the policy fails closed instead of returning capacity.
 
-**Returns:** nothing.
-
-**Pre-conditions**
-
-1. `tx_context::sender(ctx) == policy.owner`.
-2. `vector::length(&recipient) > 0`.
-
-**Post-conditions**
-
-1. If `recipient` was not present, it is appended to `allowed_recipients` and `RecipientAdded` is emitted.
-2. If it was already present, state and events are unchanged (idempotent).
-3. No limit or counter is touched.
-
-**Aborts:** `E_UNAUTHORIZED (0)`; `E_INVALID_RECIPIENT (6)`.
-
-**Notes:** the allowlist has no size cap. Every entry is compared by the linear scan in `evaluate_transfer`, so a large allowlist makes every future evaluation more expensive in gas (O(n) per transfer, §7). There is no removal function in this version (§12, item 3), so the list can only grow.
-
-### 2.7 `evaluate_transfer`
+#### `consume_approval_proof`
 
 ```move
-public entry fun evaluate_transfer(
-    policy: &mut SpendingPolicy,
-    agent_id: ID,
-    recipient: vector<u8>,
-    amount_usdc: u64,
-    clock: &Clock,
-    _ctx: &TxContext
-)
+public fun consume_approval_proof(proof: ApprovalProof, clock: &Clock)
 ```
 
-**Parameters**
+Asserts `clock.timestamp_ms() <= proof.expires_at_ms` (`EProofExpired`), emits `ApprovalProofConsumed { policy_id, proof_id, amount, recipient }`, destructures and `object::delete`s the `UID`. Single use is enforced by the type system: the object is destroyed, so the same proof cannot be presented twice.
 
-| Name | Type | Description |
-|---|---|---|
-| `policy` | `&mut SpendingPolicy` | Policy that must authorise the transfer. Its daily counter is charged on success. |
-| `agent_id` | `ID` | Agent the transfer is executed for. Must equal `policy.agent_id`. |
-| `recipient` | `vector<u8>` | Recipient identifier; must be present in the allowlist. |
-| `amount_usdc` | `u64` | Amount, USDC base units; must be `> 0`. |
-| `clock` | `&Clock` | Sui system clock; used for the 24-hour window reset. |
-| `_ctx` | `&TxContext` | Unused by the implementation. Present for signature symmetry only; no sender check is performed. |
+It does **not** re-read the policy, re-check the allowlist, or compare the amount with the budget. It is a burn plus an event; a settlement service must verify the proof's fields through the views (`proof_amount`, `proof_recipient`, `proof_policy_id`, `proof_is_valid`) before it honours them (§8).
 
-**Returns:** nothing. The approval is expressed only as a state change plus an event; no capability, receipt or object is produced.
-
-**Execution order** (this order determines which abort code a caller sees):
+#### `expire_approval_proof`
 
 ```move
-// 1. Static binding checks — no state touched.
-assert!(agent_id == policy.agent_id, E_AGENT_MISMATCH);      // 1
-assert!(amount_usdc > 0, E_INVALID_AMOUNT);                    // 5
-assert!(vector::length(&recipient) > 0, E_INVALID_RECIPIENT);  // 6
-
-// 2. Lazy 24h window reset.
-let now = clock::timestamp_ms(clock);
-reset_daily_if_needed(policy, now);   // now >= last_reset + MS_PER_DAY  =>  spent = 0
-
-// 3. Allowlist (fail-closed: empty list denies everything).
-assert!(contains_recipient(&policy.allowed_recipients, &recipient),
-        E_RECIPIENT_NOT_ALLOWED);                               // 4
-
-// 4. Per-transaction ceiling.
-assert!(amount_usdc <= policy.max_per_tx_usdc, E_MAX_PER_TX_EXCEEDED); // 2
-
-// 5. Daily budget, with an overflow guard that the `+` already makes unreachable.
-let new_spent = policy.daily_spent_usdc + amount_usdc;          // aborts on u64 overflow
-assert!(new_spent >= policy.daily_spent_usdc, E_ARITHMETIC_OVERFLOW); // 7, dead code
-assert!(new_spent <= policy.daily_budget_usdc, E_DAILY_BUDGET_EXCEEDED); // 3
-
-// 6. Charge and record.
-policy.daily_spent_usdc = new_spent;
-event::emit(TransferApproved { /* ... */ });
+public fun expire_approval_proof(proof: ApprovalProof, clock: &Clock)
 ```
 
-**Pre-conditions**
+The mirror image: asserts `now > expires_at_ms` (`EProofExpired`), emits `ApprovalProofExpired`, deletes the object. It refuses to destroy a still-valid proof, so a live authorization cannot be discarded to hide it.
 
-1. `agent_id == policy.agent_id`.
-2. `amount_usdc > 0`.
-3. `vector::length(&recipient) > 0`.
-4. `recipient ∈ policy.allowed_recipients`.
-5. `amount_usdc <= policy.max_per_tx_usdc`.
-6. `policy.daily_spent_usdc + amount_usdc <= policy.daily_budget_usdc` (after the possible reset).
+### 2.10 Internal helpers
 
-**Post-conditions**
-
-1. If the 24-hour window had elapsed, `daily_spent_usdc` was reset to `0` and `last_reset_timestamp` set to `now` before the checks.
-2. `daily_spent_usdc` increased by exactly `amount_usdc`.
-3. `TransferApproved` emitted with the post-charge counter.
-4. Nothing else in the policy changed.
-
-**Aborts:** `E_AGENT_MISMATCH (1)`, `E_INVALID_AMOUNT (5)`, `E_INVALID_RECIPIENT (6)`, `E_RECIPIENT_NOT_ALLOWED (4)`, `E_MAX_PER_TX_EXCEEDED (2)`, `E_DAILY_BUDGET_EXCEEDED (3)`, or the VM arithmetic error on `u64` overflow. Any abort rolls back the reset of step 2, because a Sui transaction is atomic.
-
-**Notes for the auditor**
-
-- It receives **no `&Agent`**, so it cannot read `active`: revocation has no effect on this path (§3.2, §12 item 1).
-- It returns nothing, so no later coin transfer must consume anything. Amount and recipient are checked at evaluation time only (§12, item 2).
-- It performs **no sender check**; the only authorization is Sui's object-ownership rule on `policy` (§5, §12 item 10).
-- The 24-hour reset is **lazy** (no timer, no per-block work), and the allowlist lookup is a linear scan, so evaluation cost grows with the number of allowlisted recipients (§7).
-- The reset sets `last_reset_timestamp = now` rather than advancing it by whole windows, so the window drifts with activity (§12, item 8).
-
-### 2.8 Internal helpers (private)
-
-#### `reset_daily_if_needed`
-
-```move
-fun reset_daily_if_needed(policy: &mut SpendingPolicy, now_ms: u64)
-```
-
-Not callable from outside the module. If `now_ms >= policy.last_reset_timestamp + MS_PER_DAY`, it sets `daily_spent_usdc = 0` and `last_reset_timestamp = now_ms`; otherwise it does nothing. O(1). Called only from `evaluate_transfer`, and only after the three static assertions, so a rejected transfer cannot reset the window. No event is emitted for a reset.
-
-#### `contains_recipient`
-
-```move
-fun contains_recipient(list: &vector<vector<u8>>, recipient: &vector<u8>): bool
-```
-
-Linear scan with `while (i < len)`, returning `true` on the first byte-wise equal element. Comparison is exact bytes (`==` on `vector<u8>`), with no normalisation, hashing or length check. Cost is O(n·m) for `n` entries of `m` bytes each (§7). Called from `evaluate_transfer` and `add_recipient` (the latter uses it to deduplicate).
-
-### 2.9 Read-only accessors
-
-```move
-public fun agent_id(policy: &SpendingPolicy): ID
-public fun owner(policy: &SpendingPolicy): address
-public fun max_per_tx_usdc(policy: &SpendingPolicy): u64
-public fun daily_budget_usdc(policy: &SpendingPolicy): u64
-public fun daily_spent_usdc(policy: &SpendingPolicy): u64
-public fun last_reset_timestamp(policy: &SpendingPolicy): u64
-```
-
-| Function | Returns |
+| Helper | Semantics |
 |---|---|
-| `agent_id` | The bound agent `ID`. |
-| `owner` | The address allowed to call `add_recipient`. |
-| `max_per_tx_usdc` | Current per-transaction ceiling. |
-| `daily_budget_usdc` | Current daily budget. |
-| `daily_spent_usdc` | Amount charged in the current window. |
-| `last_reset_timestamp` | Window anchor in milliseconds. |
+| `validate_and_debit<T>(policy, amount, recipient, clock)` | The shared control sequence of §2.8 steps 4–11 plus the debit and `SpendApproved`. Private. |
+| `assert_identity_binding<T>(policy, identity)` | `identity_bound` → id equality → `identity.agent == policy.agent` → `assert_active` (last, so revocation wins). Private. |
+| `pause_internal<T>(policy)` | `!revoked` → `paused = true` → `PolicyPaused`. Private. |
 
-All are pure reads. There is no accessor for `allowed_recipients` — an off-chain consumer must rebuild the allowlist from `RecipientAdded` events (and `PolicyCreated` for the empty starting state).
+### 2.11 Read-only accessors
+
+Policy: `max_per_tx`, `max_daily`, `window_spent`, `total_spent`, `agent_of`, `owner_of`, `is_paused`, `is_revoked`, `identity_bound`, `agent_identity_id`, `nonce`, `window_start_ms`, `whitelist` (returns a copy of the vector), `whitelist_contains(&address)`.
+
+Proof: `proof_amount`, `proof_recipient`, `proof_agent_id`, `proof_policy_id`, `proof_expires_at_ms`, `proof_is_valid(&Clock)`.
+
+Test-only: `mint_admin_for_testing(ctx)`, `share_policy_for_testing<T>(…)` (a thin wrapper over `create_policy`).
 
 ---
 
-## 3. Inter-Contract Interaction
+## 3. Inter-Module Interaction
 
-### 3.1 Flow diagram (text)
-
-The diagram below shows what actually happens on-chain in this version. Solid arrows are real calls; dashed arrows are steps performed by the off-chain SDK or by a separate programmable transaction block, not by either module.
+### 3.1 Flow
 
 ```
-PRINCIPAL WALLET (onboarding)
-════════════════════════════
-
-  [principal wallet]
+                           ┌───────────────────────────┐
+  publisher ── init ──────►│ AgentRegistry (shared)    │
+                           │ AdminCap (agent_identity) │
+                           └───────────┬───────────────┘
+                                       │ register_agent(agent, uri, clock)
+                                       ▼
+                           ┌───────────────────────────┐
+                           │ AgentIdentity (shared)    │
+                           │ agent_id, owner, agent,   │
+                           │ revoked                   │
+                           └───────┬───────────┬───────┘
+                                   │           │
+  publisher ── init ──► AdminCap (spending_policy)
+        │                          │           │
+        ├── create_policy ──► SpendingPolicy<T> (shared)
+        ├── bind_identity(policy, identity) ◄──┘  (stores agent_identity_id, identity_bound)
+        ├── add_recipient / remove_recipient / set_limits
+        ├── pause_policy / unpause_policy / revoke
         │
-        │ (1) agent_identity::register_agent(owner, api_key_hash)
-        ▼
-  ┌──────────────────────────┐
-  │  Agent { active: true }  │  owned by principal
-  └──────────────────────────┘
-        │  agent_id = object::id(&agent)   ← read from AgentRegistered event
-        │
-        │ (2) spending_policy::create_policy(agent_id, max, budget, clock)
-        ▼
-  ┌───────────────────────────────────────────────┐
-  │ SpendingPolicy { agent_id: <ID>, limits, ... }│  owned by principal
-  │ allowed_recipients = []   → pays nobody        │
-  └───────────────────────────────────────────────┘
-        │
-        │ (3) spending_policy::add_recipient(recipient)   × N   [owner only]
-        ▼
-    allowed_recipients = [r1, r2, ...]
-
-AGENT RUNTIME (per payment)
-═══════════════════════════
-
-  [agent key / SDK]
-        │
-        │ (4) spending_policy::evaluate_transfer(policy, agent_id, r, amount, clock)
-        │        │
-        │        ├─ agent_id == policy.agent_id ?           (ID comparison only)
-        │        ├─ amount > 0 ?
-        │        ├─ recipient ∈ allowed_recipients ?
-        │        ├─ amount <= max_per_tx ?
-        │        └─ daily_spent + amount <= daily_budget ?
-        │                 │
-        │                 ├── no  ──► abort, nothing changes
-        │                 └── yes ──► daily_spent += amount
-        │                              emit TransferApproved
-        ▼
-  [approval recorded]  ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ┐
-                                                                  │
-  [agent key / SDK]  ─ ─ (5) separate PTB moves the Coin ─ ─ ─ ─ ─┘
-                        (not linked to step 4; the policy is not
-                         re-checked and the coin is not referenced)
-
-EMERGENCY
-═════════
-
-  [principal wallet]
-        │
-        │ (6) agent_identity::revoke_agent(agent)      → Agent.active = false
-        ▼
-   no effect on step (4) in this version  ← see §3.2
+  agent (ctx.sender == policy.agent)
+        ├── check_and_update_with_identity(policy, identity, …)
+        │        └─ assert_identity_binding → agent_identity::assert_active
+        └── generate_approval_proof(policy, identity, …) ──► ApprovalProof
+                    ├── consume_approval_proof(proof, clock)   [settlement]
+                    └── expire_approval_proof(proof, clock)
 ```
-
-Step (4) also requires the signature of the address that owns the `SpendingPolicy` object, because the object is passed by `&mut` reference (§5). If the policy is owned by the principal, the principal — not the agent's key — must sign that step.
 
 ### 3.2 Functions of `agent_identity` called by `spending_policy`
 
-**None.** `spending_policy.move` does not import `agent_identity`, and no function in it invokes `register_agent`, `revoke_agent`, `verify_agent`, `assert_active`, `owner`, `api_key_hash` or `active`. You can confirm this by inspecting the `use` block at the top of the module: the only imports are `std::vector`, `sui::clock`, `sui::event`, `sui::object`, `sui::transfer` and `sui::tx_context`.
+`spending_policy.move` imports `agent_identity::{Self, AgentIdentity}` and calls exactly three functions:
 
-Consequences, stated plainly:
-
-| Intended behaviour | Actual behaviour in this version |
-|---|---|
-| A revoked agent cannot spend | `evaluate_transfer` never reads `active`, so revocation has no effect on policy approvals |
-| The policy verifies the agent exists | `create_policy` stores any `ID`; nothing checks that an `Agent` with that ID exists |
-| The policy checks who is asking | The `_ctx` parameter is unused; no sender-based check exists (only object ownership matters, §5) |
-| The agent's `owner` and the policy's `owner` are related | They are independent addresses; no invariant links them |
-
-The only thing that ties the two modules together is a **value equality on a 32-byte `ID`**: the caller passes `agent_id` to `evaluate_transfer`, and the module compares it with `policy.agent_id`. That comparison proves *"the caller named the same ID that is stored in the policy"*. It does not prove that the agent exists, that it is active, or that the caller is that agent.
-
-This is the "kill-switch is inert" finding. It is a structural gap, not a coding mistake: the guard function `assert_active` exists and is correct, but nothing calls it. Fixing it requires changing `evaluate_transfer` to take `&Agent` (or an `&Agent` handle resolved from `agent_id`), which changes the function signature and therefore the integration contract with the SDK.
-
-`[TODO: Clarificar con equipo]` Is the omission deliberate for this release (policy usable without holding the `Agent` object) or an oversight to be fixed before mainnet? The answer determines whether the fix is a signature change or a separate authorisation layer.
-
-### 3.3 Data shared between the two contracts
-
-There is **no shared object, no shared state, no capability and no dynamic field** between the modules. The only shared datum is an identifier:
-
-| Datum | Where it lives | How it relates |
+| Called function | Where | Purpose |
 |---|---|---|
-| `agent_id: ID` | `SpendingPolicy.agent_id` (stored copy) and `Agent.id` (as `object::id(&agent)`) | The policy holds a **copy** of the agent's 32-byte object ID. The `Agent` object is not owned by, embedded in, or borrowed by the policy. |
-| `owner` | `Agent.owner` and `SpendingPolicy.owner` | Two independent `address` values. In the intended deployment both are the principal's wallet, but no code enforces or checks that. |
-| `active` | `Agent.active` only | Never read by `spending_policy`. |
-| Limits, allowlist, counters | `SpendingPolicy` only | Never read by `agent_identity`. |
+| `agent_identity::agent_id(identity)` | `bind_identity`, `assert_identity_binding` | Read the bound id. |
+| `agent_identity::agent_of(identity)` | `bind_identity`, `assert_identity_binding` | Require the identity's operational address to equal `policy.agent`. |
+| `agent_identity::assert_active(identity)` | `bind_identity`, `assert_identity_binding` | Kill switch; abort `EAgentRevoked` (2). |
 
-Because the link is a value and not a reference, deleting or transferring the `Agent` does not affect the policy, and a policy can be created before its agent exists or after its agent was revoked. Conversely, because the ID is copied at creation time, a policy can never be "re-pointed" to a different agent; the only way to bind a new agent is to create a new policy.
+This is a **compile-time package dependency**, not a value comparison: a policy cannot be bound to a non-existent identity, and a revoked identity cannot be bound or used to obtain an approval. Binding requires `&AgentIdentity`, so the caller must pass a real shared object.
 
-Dependency direction, for the package graph:
+### 3.3 Data shared between the modules
 
-```
-agent_identity  ◄── no import ──  spending_policy
-      ▲                                  ▲
-      │                                  │
-      └──────── SDK / PTB ───────────────┘
-              (calls both, in order)
-```
-
-Neither module depends on the other; both are modules of the same package (`truslay_contracts`), so adding the import later needs no manifest change — only a `use` line and the signature change in §3.2.
+| Datum | Where it lives | Relationship |
+|---|---|---|
+| `agent_identity_id: u64` | `SpendingPolicy` (copy) and `AgentIdentity.agent_id` | Copied at `bind_identity`; compared on every identity-aware path. |
+| `agent: address` | both objects | Must be equal for binding and for every identity-aware check. |
+| `revoked` | `AgentIdentity.revoked` (identity) and `SpendingPolicy.revoked` (policy) | **Two independent kill switches.** Revoking the identity blocks identity-aware paths immediately; it does not set `policy.revoked`, so the policy keeps its limits and `check_and_update` (non-identity variant) still works (§14.5). |
+| Limits, allowlist, counters, pause | `SpendingPolicy` only | Never read by `agent_identity`. |
+| Reputation, metadata | `AgentIdentity` only | Never read by `spending_policy`. |
 
 ---
 
 ## 4. State Invariants
 
-These are properties of **every reachable state** of the two objects. They were established by reading the code; the package contains no property-based or fuzz tests, so none has been machine-checked (§13.3).
+Properties of every reachable state, established by reading the code and exercised by the 35 unit tests (§15).
 
 ### 4.1 Invariants that hold
 
-| ID | Invariant | Why it holds |
+| ID | Invariant | Why |
 |---|---|---|
-| **INV-1** | `daily_spent_usdc <= daily_budget_usdc` for every live `SpendingPolicy`. | `daily_budget_usdc` is written only in `create_policy` (so it never decreases), `daily_spent_usdc` starts at `0`, a reset writes `0`, and the only other write is guarded by `new_spent <= daily_budget_usdc`. |
-| **INV-2** | Every `TransferApproved.amount_usdc <= max_per_tx_usdc` for its policy. | `max_per_tx_usdc` is immutable after creation and the assertion precedes the charge. |
-| **INV-3** | `agent_id`, `owner`, `max_per_tx_usdc` and `daily_budget_usdc` never change after `create_policy`; `Agent.owner` and `Agent.api_key_hash` never change after `register_agent`. | No code path writes them. This is a property of the source, not of the deployed package (§8). |
-| **INV-4** | `allowed_recipients` is append-only and duplicate-free. | `add_recipient` pushes only when `contains_recipient` returns `false`; no other function mutates the vector, and no removal function exists. |
-| **INV-5** | `last_reset_timestamp` is non-decreasing and never ahead of the `Clock` reading of the last evaluation that wrote it. | It is only assigned `now_ms`, which comes from `clock::timestamp_ms`. |
-| **INV-6** | A `SpendingPolicy` can be neither copied nor destroyed, so one creation yields exactly one budget. | The struct has `key, store` only; `create_policy` is the sole constructor. |
-| **INV-7** | `Agent.active` is monotone: `true → false` only. | `revoke_agent` is the only writer and assigns `false`. |
-| **INV-8** | The sum of `TransferApproved.amount_usdc` for one `policy_id` between two resets is `<= daily_budget_usdc`. | Each approval charges the counter before emitting, and INV-1 bounds the counter. |
-| **INV-9** | Approval and rejection are atomic with respect to the counter: a failed evaluation leaves `daily_spent_usdc` and `last_reset_timestamp` untouched. | Sui rolls back the whole transaction on abort, including the reset in step 2. |
+| **INV-1** | `window_spent <= max_daily` for every live policy. | The only writes are `0` (roll), `+ amount` guarded by `amount <= max_daily - window_spent`, and `set_limits`, which can lower `max_daily` below the current spend — that state is caught by the `window_spent <= max_daily` assertion before any further debit. |
+| **INV-2** | Every `SpendApproved.amount <= max_per_tx` **at the time of the event**. | `max_per_tx` is written only by `create_policy` and `set_limits`, both of which validate `max_per_tx > 0` and `max_per_tx <= max_daily`; the amount assertion precedes the charge. |
+| **INV-3** | `max_per_tx <= max_daily` after every configuration call. | Both writers assert it. |
+| **INV-4** | `allowed_recipients` is duplicate-free and has at most `MAX_RECIPIENTS` entries. | `add_recipient` returns early on `contains`, and asserts the length before pushing; only `remove_recipient` shrinks it. |
+| **INV-5** | `agent_identity_id` and `agent` change at most once, and only to a matching pair. | `bind_identity` is the only writer of the id, requires `identity.agent_of() == policy.agent`, and `agent` itself is never written after creation. |
+| **INV-6** | A policy with `identity_bound == true` is bound to an identity that was active at binding time. | `bind_identity` calls `assert_active`; a revoked identity can never be bound. |
+| **INV-7** | `revoked` is monotone (`false → true`) in both modules; no function clears it. | `revoke`, `revoke_agent`, `revoke_agent_as_owner` are the only writers and all assign `true`. |
+| **INV-8** | A revoked policy can never spend again. | `revoke` zeroes both limits **and** latches `revoked`; every spend and configuration path asserts `!revoked`. |
+| **INV-9** | A `SpendingPolicy` / `AgentIdentity` can be neither copied nor destroyed, so one creation yields exactly one budget and one identity. | `key` only, no `copy`/`drop`, no destructor outside the module. |
+| **INV-10** | Every identity-aware approval is preceded by `agent_identity::assert_active`. | `assert_identity_binding` is called by `check_and_update_with_identity` and `generate_approval_proof`, and `assert_active` is its last step. |
+| **INV-11** | An `ApprovalProof` authorizes exactly one `(policy, recipient, amount)` pair and can be consumed at most once. | Fields are immutable, `key` without `drop`, and `consume`/`expire` delete the `UID`. |
+| **INV-12** | A failed check leaves the policy untouched (no partial debit, no window roll). | Sui reverts the whole transaction on abort, including the roll and the increments. |
 
-### 4.2 Invariants that do **not** hold
+### 4.2 Boundaries that are **not** invariants
 
-Each of these is a statement a reviewer might assume, and each is falsified by the code. They are the factual basis of the findings in `AUDIT_FINDINGS_INTERNAL.md`.
-
-| ID | Assumed property | Status | Evidence |
-|---|---|---|---|
-| **NOINV-1** | A revoked agent cannot obtain an approval. | **False** | `evaluate_transfer` takes no `&Agent` and never reads `active`; test `known_gap_revoked_agent_does_not_block_approval` demonstrates approval after revocation. |
-| **NOINV-2** | An approval implies a matching payment. | **False** | No object, capability or hot potato is returned; step (5) of §3.1 is optional and unchecked. |
-| **NOINV-3** | `policy.agent_id` refers to an existing, live `Agent`. | **False** | `create_policy` accepts any `ID`, including one never issued (`object::id_from_address(@0xDEAD)` in tests). |
-| **NOINV-4** | `daily_spent_usdc` equals USDC actually moved. | **False** | It counts approvals; the module never sees a `Coin`. |
-| **NOINV-5** | Only the agent may request approvals. | **False** | No sender check; the effective gate is object ownership, which the principal normally holds (§5). |
-| **NOINV-6** | Allowlist entries are addresses. | **False** | Entries are opaque `vector<u8>` of unconstrained length; `add_recipient` validates only non-emptiness. |
-| **NOINV-7** | A policy's allowlist can be narrowed. | **False** | Append-only, no removal function. |
-| **NOINV-8** | The daily window is a strict rolling 24 hours. | **False** | The window restarts at `now` on the first evaluation after expiry, so two full budgets can be spent minutes apart across a boundary (§12, item 8). |
-
----
-
-## 5. Access Control Matrix
-
-Authorization in this package comes from two independent layers:
-
-1. **Sui object-ownership rule (implicit, enforced by the runtime).** An entry function that takes an owned object by `&mut` (or by value) requires that object as a transaction input, and a transaction can only use an owned object if it is signed by that object's owner.
-2. **Explicit `tx_context::sender` assertions (in code).** Only `add_recipient` and the two `agent_identity` mutators perform one.
-
-The table states both. "Principal" is the address that owns the objects at hand; "Agent key" is the off-chain signing key whose hash is stored in `Agent.api_key_hash` — note that this key **is not** an on-chain principal and has no special rights.
-
-| Function | Object input owner must sign (layer 1) | Explicit sender check (layer 2) | Principal | Agent key | Third party |
-|---|---|---|---|---|---|
-| `agent_identity::register_agent` | — (creates a new object, which is sent to `owner`) | `sender == owner` argument | Yes | Only as itself | Only as itself |
-| `agent_identity::revoke_agent` | `Agent` | `sender == agent.owner` | Yes | No | No |
-| `agent_identity::verify_agent` / `assert_active` | — (pure read) | none | Read | Read | Read |
-| `agent_identity::owner` / `api_key_hash` / `active` | — (pure read) | none | Read | Read | Read |
-| `spending_policy::create_policy` | — (creates a new object, which is sent to the sender) | none | Yes | Only as itself | Only as itself |
-| `spending_policy::add_recipient` | `SpendingPolicy` | `sender == policy.owner` | Yes | No | No |
-| `spending_policy::evaluate_transfer` | `SpendingPolicy` | **none** | Yes | **No** — unless it owns the policy object (see below) | No |
-| `spending_policy` accessors | — (pure read) | none | Read | Read | Read |
-| `reset_daily_if_needed`, `contains_recipient` | — (module-private) | n/a | No | No | No |
-
-**The important row is `evaluate_transfer`.** It contains no sender check, but layer 1 still applies: the caller's transaction must be signed by the address that owns the `SpendingPolicy`. In the intended deployment that address is the principal's wallet, so an autonomous agent holding only its own key **cannot** submit the approval itself. Two workarounds exist, neither of them in this package:
-
-- transfer the policy object to the agent's address with `0x2::transfer::public_transfer` (legal because the struct has `store`), which makes `policy.owner` and the object owner diverge and breaks `add_recipient` for the principal; or
-- wrap the policy in a shared object that forwards the call (requires new code; `store` makes this possible).
-
-**Roles.** There is no admin, no governance address, no `friend` declaration, no `Publisher` object, no capability and no `init` function. The only privileged address is the `owner` recorded in each object, and only for the functions listed above.
-
----
-
-## 6. Capability and Hot Potato Model
-
-### 6.1 Current state: neither pattern is used
-
-| Pattern | Definition | Present in this package? |
+| Assumed property | Status | Evidence |
 |---|---|---|
-| Capability | A struct with `key` but **no** `store` (and normally no `copy`/`drop`), so it can only live in its own module's transactions and its mere presence in an argument proves authority. | **No.** `Agent` and `SpendingPolicy` both have `key, store`; authority is address-based, not token-based. |
-| Hot potato | A struct with **no abilities at all** (`no key, store, copy, drop`), so it can only exist inside one transaction and must be consumed before it ends. | **No.** `evaluate_transfer` returns `()`. |
-
-### 6.2 Consequences, and why `store` matters
-
-- `key` gives each object a `UID` and makes it a Sui object. `store` is what makes `transfer::public_transfer` legal for it, i.e. it lets **any** code move the object without calling this module. Both structs are therefore freely transferable and wrappable.
-- Because `SpendingPolicy` is transferable, object ownership and the `owner` field can diverge: whoever now owns the object can call `evaluate_transfer` (layer 1), while only the recorded `owner` can call `add_recipient` (layer 2). Nothing reconciles the two (§12, item 10).
-- Because `Agent` is transferable and wrappable, the address that physically holds the identity need not be the address in `owner`. Unwrapping by a third party would also expose `api_key_hash`, which is public data anyway (it is in the event).
-- Because there is no hot potato, the approval is only a flag plus an event. Nothing forces the caller to complete the payment in the same transaction, and nothing proves afterwards that the payment matched the approval (NOINV-2).
-
-### 6.3 The recommended pattern (not implemented here)
-
-An approvals-as-capability design would have `evaluate_transfer` return a `TransferReceipt` (or hot potato) carrying `policy_id`, `recipient`, `amount_usdc` and the window anchor, with **no `drop`** and no `store`. The settlement function that moves the `Coin` would take that receipt by value and consume it, so:
-
-- approval and payment become one atomic unit — a payment cannot happen without an approval, and an approval cannot be abandoned while leaving the budget charged;
-- the details consumed at settlement are provably the ones that were checked;
-- a compensating `cancel` function would be needed for the "approve but abort payment" case, plus an expiry so receipts cannot be replayed.
-
-None of this exists in the delivered version; it is remediation work for after the audit (§12, item 2).
+| Revoking the identity blocks **every** spending path | **False** — only identity-aware paths consult it | `check_and_update` takes no identity (§14.5). |
+| `window_spent` equals USDC actually moved | **False** | It counts approvals; the module never sees a `Coin`. |
+| A proof is a Circle-verifiable authorization | **False** — it is an internal capability | §8, §14.1. |
+| The daily window is a strict rolling 24 h | **False** | The window restarts at `now` on the first check after expiry, so two full budgets can be spent minutes apart across a boundary (§14.4). |
+| `reputation` is an independently verified score | **False** | `record_action` is permissionless (§14.2). |
+| An agent can rotate its key in place | **False** | `agent` is immutable; rotation needs a new identity and a new policy. |
+| The published bytecode is the audited bytecode forever | **False by default** | The `UpgradeCap` is unconstrained (§10). |
 
 ---
 
-## 7. Gas and Complexity Limits
+## 5. Authorization
+
+Authorization is **field-based**, not ownership-based, because both objects are shared. There is no `friend`, no `Publisher`, no dynamic field and no address comparison against a stored admin (the capability replaced that pattern).
+
+| Function | Gate | Caller |
+|---|---|---|
+| `agent_identity::register_agent` | none (permissionless) | anyone |
+| `agent_identity::update_metadata` | `&AdminCap` | cap holder |
+| `agent_identity::revoke_agent` | `&AdminCap` | cap holder |
+| `agent_identity::revoke_agent_as_owner` | `ctx.sender() == identity.owner` | identity owner |
+| `agent_identity::record_action` | permissionless, requires `!revoked` | anyone (documented limitation, §14.2) |
+| `agent_identity::penalize` | `&AdminCap` | cap holder |
+| `spending_policy::create_policy` | `&AdminCap` | cap holder |
+| `spending_policy::bind_identity`, `add_recipient`, `remove_recipient`, `set_limits`, `revoke`, `pause_policy`, `unpause_policy` | `&AdminCap` | cap holder |
+| `spending_policy::pause_policy_as_owner`, `unpause_policy_as_owner` | `ctx.sender() == policy.owner` | policy owner |
+| `spending_policy::check_and_update*`, `generate_approval_proof` | `ctx.sender() == policy.agent` | the agent's operational address |
+| `spending_policy::consume_approval_proof`, `expire_approval_proof` | none — possession of the proof value is the authorization | whoever holds the proof |
+| Views | none | anyone |
+
+**Two roles per identity.** `owner` governs (metadata, revocation, penalization); `agent` spends. They may be the same address, and nothing requires them to differ.
+
+---
+
+## 6. Capability Model
+
+### 6.1 Governance capabilities
+
+Two `AdminCap` types exist, one per module, both minted in that module's `init` and both `key, store`:
+
+- `agent_firewall::agent_identity::AdminCap` — companies the identity registry.
+- `agent_firewall::spending_policy::AdminCap` — companies policies.
+
+They are **deliberately separate**: neither type is accepted by the other module, so a compromise of one governance key does not silently grant the other's powers. A deployment that wants one operator for both must hand both caps to the same address (a multisig, ideally).
+
+`key, store` (no `copy`, no `drop`) means the cap can be moved — to a multisig or a custody solution — but not duplicated or discarded.
+
+### 6.2 `ApprovalProof` as a capability
+
+`ApprovalProof` has `key` and **no `store`**, so only this module's code can move it: `consume_approval_proof` and `expire_approval_proof` take it by value and delete it. It is a capability in the Sui sense — its presence in an argument proves that every control passed — but with two qualifications: it carries data (amount, recipient) that the consumer must check, and it is not a hot potato (it survives the transaction, because a settlement service may be a separate transaction).
+
+### 6.3 Hot-potato comparison
+
+A strict hot potato would have **no abilities at all**, forcing settlement inside the same transaction. `ApprovalProof` deliberately does not: off-chain settlement (Circle) needs an object that outlives the issuing transaction. The same-transaction guarantee is provided instead by path 1 (`check_and_update` in the same PTB as the transfer), which needs no object at all.
+
+---
+
+## 7. Shared Objects and Sponsored Transactions
+
+Both `AgentIdentity` and `SpendingPolicy<T>` are shared with `transfer::share_object`. `AgentRegistry` is shared in `init`. Consequences:
+
+1. **Any sender may pass them as inputs.** Sui's ownership rule stops applying, so every privileged action must authenticate through a field (`owner`, `agent`) or a capability. That is what the module does.
+2. **The agent can act autonomously.** The policy is not held by the principal's wallet, so the agent's own address can submit `check_and_update` / `generate_approval_proof` without the principal signing each payment. The old owned-policy design could not do this.
+3. **The governor can revoke while the agent holds the identity.** Sharing is what makes the kill switch reachable at all.
+4. **Sequencing.** A shared object cannot be used in the transaction that creates it; it must be used from the *next* transaction onwards (the unit tests reflect this: they advance the scenario before taking a shared object).
+5. **Sponsored transactions.** Sui separates the **sender** (who authorizes and whose address `ctx.sender()` returns) from the **gas owner** (who pays the fee, in SUI). Because these objects are shared and authorization is field-based, Truslay can sponsor gas for an agent transaction: the agent's address signs, Truslay pays, and `ctx.sender()` is still the agent — the policy check is unaffected. Sponsorship never grants authority and never touches the USDC budget (§8.4).
+6. **Contention.** A shared object is a serialization point: concurrent spends under one policy queue on it, and a busy policy can hit object contention. Per-agent policies keep the blast radius small.
+
+---
+
+## 8. Circle USDC Settlement Architecture
+
+### 8.1 What the contracts do and do not do
+
+The contracts **generate authorization**; they do not transfer USDC. No module imports `sui::coin`, holds a balance, splits or joins a `Coin`, or references Circle's package. USDC movement happens in the settlement path: the current firewall's PTB (path 1) or an off-chain settlement service that honours an `ApprovalProof` (path 2).
+
+`T` is a phantom type parameter, so nothing in the package pins Circle's package id. Both the current firewall (path 1) and a future integration can instantiate the policy for Circle USDC without a code change:
+
+| Network | Circle USDC type |
+|---|---|
+| Mainnet | `0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC` |
+| Testnet | `0xa1ec7fc00a6f40db9693ad5d0c193ad3906494428cf252621037bd7117e29::usdc::USDC` |
+
+The unit tests use `mock_usdc::MOCK_USDC` (a test-only currency created from a one-time witness) to exercise the generic type without a network dependency.
+
+### 8.2 The atomic gate (path 1)
+
+```
+PTB (one transaction, atomic):
+  1. spending_policy::check_and_update_with_identity(policy, identity, amount, recipient, clock, ctx)
+  2. coin::split(&mut usdc_coin, amount)
+  3. transfer::public_transfer(split_coin, recipient)
+```
+
+If step 1 aborts, steps 2–3 never commit. The guarantee is *same-PTB atomicity*, not a signature: there is no artifact to replay, and no window in which an approval exists without the payment. This is the path the current firewall uses and the only path that makes a payment impossible without authorization.
+
+### 8.3 The proof path (path 2)
+
+```
+Agent tx:        generate_approval_proof(policy, identity, amount, recipient, validity_ms, clock, ctx) → ApprovalProof
+                 (budget debited here)
+Settlement:      verify proof_* views → move funds (Circle / treasury) → consume_approval_proof(proof, clock)
+Cleanup:         expire_approval_proof(proof, clock)  [only after expiry]
+```
+
+The proof is an on-chain attestation that a settlement service **chooses** to honour. It is not a signature Circle verifies, and on Sui there is no ERC-20-style allowance: Circle's `usdc::USDC` exposes no `approve` entry point. The trust model is therefore: the settlement service is trusted to check the proof and move exactly the amount and recipient it authorizes; the contract guarantees the proof exists only if the controls passed and can be consumed only once.
+
+### 8.4 Gas, decimals, budget
+
+- All amounts are `u64` micro-units. USDC on Sui has 6 decimals: `$0.01 = 10_000`, `$1 = 1_000_000`, `$50 = 50_000_000`.
+- The policy has no decimals logic, no price feed and no knowledge of the coin type; the settlement layer is responsible for passing USDC amounts to a USDC-typed policy.
+- Gas is paid in SUI by the sender or the sponsor, never from the policy budget.
+- The budget is debited at approval time, not at settlement. An abandoned proof burns its budget for the window: the policy fails closed rather than returning capacity.
+
+---
+
+## 9. Gas and Complexity
 
 | Property | Finding |
 |---|---|
-| Loops | Exactly **one** loop in the package: `while (i < len)` in `contains_recipient`. No `for`, no recursion, no `sui::table`, no dynamic fields. |
-| Iteration bound | `len = vector::length(&policy.allowed_recipients)`. There is **no on-chain cap**: `add_recipient` accepts entries forever, and no function removes them. |
-| Per-evaluation cost | O(n·m) — `n` allowlist entries, each compared byte-wise with the `m`-byte argument. `reset_daily_if_needed` is O(1); the event costs O(m). |
-| Cumulative cost of configuration | `add_recipient` scans before appending, so filling a list of `n` entries costs O(n²) overall — paid by the principal, once. |
-| Failure mode | A policy whose allowlist grows until `evaluate_transfer` no longer fits in a transaction's gas budget becomes **permanently unusable**, because the list cannot be shrunk or abandoned in place; recovery requires creating a new policy. Griefing is limited to the owner, since only `owner` can add entries, but the risk is real for long-lived policies. |
-| Practical guidance | Keep allowlists small (hundreds, not tens of thousands). This is a convention with no on-chain enforcement. The actual ceiling is the transaction gas budget the client sets, itself bounded by the network's maximum gas budget; a client that sets it too low sees the transaction rejected before execution. |
-| Worst-case inputs | `recipient` length is unbounded (`add_recipient` checks only `> 0`), so a single large entry raises the per-comparison cost. `allowed_recipients` has no per-entry length limit. |
+| Loops | Exactly two, both bound: `validate_and_debit` has none; allowlist membership is `vector::contains` (linear in `<= 128` entries); `remove_recipient` uses `index_of` + `swap_remove`. No recursion, no dynamic fields, no `Table`. |
+| Allowlist bound | `MAX_RECIPIENTS = 128`, enforced in `add_recipient`. This removes the unbounded-growth failure mode of the previous version. |
+| Per-check cost | O(n) in allowlist size only when `whitelist_required` is set; otherwise constant. |
+| Configuration cost | `add_recipient` scans (`contains`) then pushes: O(n²) to fill a policy, paid once by the admin and bounded by 128. |
+| Proof cost | One object creation per proof, plus one event per proof. Proofs that are never consumed or expired remain as objects; the holder is responsible for cleanup via `expire_approval_proof`. |
+| Contention | Every spend serializes on the shared policy object (§7, item 6). |
+| Worst-case inputs | `metadata_uri` is capped at 512 bytes; `kind` in `record_action` is an unbounded `String` (caller-paid, permissionless). |
 
 ---
 
-## 8. Upgradeability and Mutability
+## 10. Upgradeability and Mutability
 
 | Item | Value |
 |---|---|
-| `published-at` / `original-id` in `Move.toml` | absent — package never published (`truslay_contracts = "0x0"`) |
-| Objects referring to `UpgradeCap` | none; the package never imports `sui::package` |
+| `published-at` / `original-id` | absent — the package has never been published (`agent_firewall = "0x0"`) |
+| `UpgradeCap` references | none; the package never imports `sui::package` |
 | Code constraining upgrades | none |
-| Structs with `store` | both (`Agent`, `SpendingPolicy`) |
-| Structs that can be wrapped or embedded | both |
-| Default upgrade policy at publish | `compatible` (the Sui CLI default), unless the publisher chooses otherwise while publishing |
+| Structs with `store` | `AdminCap` only (both modules). `AgentRegistry`, `AgentIdentity`, `SpendingPolicy`, `ApprovalProof` are `key`-only. |
+| Default upgrade policy at publish | `compatible` (CLI default) unless the publisher chooses otherwise |
 
-**What this means.** On `sui client publish`, the publisher receives an `UpgradeCap` for `truslay_contracts`. Nothing in the package reads, restricts, or timelocks it, so whoever holds that cap can publish a *compatible* upgrade that adds functions and changes function bodies. Compatible upgrades cannot remove or change existing struct layouts, but **they can add code that writes the private fields of existing objects** — the fields are private to the module, and the upgraded module is still that module. Limits that are immutable by construction today (INV-3) are therefore a property of *this source version*, not of the deployed package.
+Whoever holds the `UpgradeCap` can publish a *compatible* upgrade: existing struct layouts cannot change, but function bodies can, and new code can write the private fields of existing objects, because the upgraded module is still that module. Every invariant in §4 is therefore a property of *this source version*, not of the deployed package. The only way to freeze the audited bytecode is to publish as immutable (burning the cap), which also forbids fixes. Otherwise the cap should sit behind a multisig and a timelock, and the chosen policy should be stated in the audit report.
 
-The only on-chain way to make the audited bytecode the permanent behaviour is to publish with the immutable policy (burning the `UpgradeCap`) — after which no fix can be deployed either. Otherwise the cap should be held by a multisig or a timelock, and the chosen policy should be written into the audit report.
-
-`[TODO: Clarificar con equipo]` Who will hold the `UpgradeCap`, and which policy (`compatible`, `additive`, `dependency`, `immutable`) will be used at publish? The answer changes the security model from "audited and frozen" to "audited, with a trusted upgrade authority".
-
-Separately, `store` makes both objects transferable and wrappable by third-party code (§6.2), which is a mutability surface that exists independently of the upgrade policy.
+Because the objects are shared and `key`-only, third-party code cannot move or wrap them with `public_transfer`; the mutability surface is the upgrade path, not object transfer.
 
 ---
 
-## 9. Dependencies
+## 11. Dependencies
 
-Only the Sui framework and the Move standard library. No third-party packages, no oracles, no off-chain services, no administrative keys.
+Only the Sui framework and the Move standard library.
 
-| Module | Used by | What it provides |
+| Module | Used by | Provides |
 |---|---|---|
-| `std::vector` | both | `length`, `push_back`, `borrow`, `empty` — allowlist and hash storage. |
+| `std::string` | `agent_identity` | `String`, `string::length`. |
+| `std::vector` | both | `contains`, `length`, `push_back`, `index_of`, `swap_remove`. |
+| `sui::clock` | both | `Clock`, `clock::timestamp_ms` (system object `0x6`). |
 | `sui::event` | both | `event::emit`. |
-| `sui::object` | both | `object::new`, `object::id`; types `UID`, `ID`. |
-| `sui::transfer` | both | `transfer::public_transfer` for the new `Agent` and the new `SpendingPolicy`. |
-| `sui::tx_context` | both | `tx_context::sender`, type `TxContext`. |
-| `sui::clock` | `spending_policy` | `clock::timestamp_ms`, type `Clock` (system object `0x6`). |
+| `sui::object` | both | `object::new`, `object::id`, `object::delete`; `UID`, `ID`. |
+| `sui::transfer` | both | `share_object`, `public_transfer` (the `AdminCap`s). |
+| `sui::tx_context` | both | `TxContext`, `ctx.sender()`. |
+
+`sources/mock_usdc.move` (test fixture, out of scope) additionally uses `sui::coin` and `sui::package` (one-time witness).
 
 From `Move.toml`:
 
 ```toml
 [package]
-name = "truslay_contracts"
+name = "agent_firewall"
 edition = "2024.beta"
+license = "BSL-1.1"
+authors = ["Decisium"]
 
 [dependencies]
-Sui = { git = "https://github.com/MystenLabs/sui.git",
-        subdir = "crates/sui-framework/packages/sui-framework",
-        rev = "framework/mainnet" }
+Sui = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "framework/testnet" }
 
 [addresses]
-truslay_contracts = "0x0"
-sui = "0x2"
+agent_firewall = "0x0"
 ```
 
-`0x6` (the `Clock`) and `0x2` (the framework) are Sui system addresses and need no configuration. `truslay_contracts = "0x0"` means the package is **not yet published**; the real address is assigned by `sui client publish` and recorded in the generated `Published.toml` (not present in this repository).
-
-The test modules additionally use `sui::test_scenario` and `sui::clock`'s `#[test_only]` helpers; these are available from the same dependency and need no `[dev-dependencies]` entry.
-
-### 9.1 Sui core objects and types the modules interact with
-
-| Sui item | How it appears in the code | Where | Notes |
-|---|---|---|---|
-| `TxContext` | `&mut TxContext` in constructors, `&TxContext` in mutators | both modules | Source of the transaction `sender` and of new `UID`s. `evaluate_transfer` accepts `_ctx` but never reads it (§12, item 10). |
-| `UID` | private field `id` | `Agent.id`, `SpendingPolicy.id` | Created with `object::new(ctx)` and never removed, so both objects live forever. |
-| `ID` | copied 32-byte identifier | `SpendingPolicy.agent_id`, event fields | A value, not a reference to the object it names (§3.3). |
-| `Clock` (system object `0x6`) | `&Clock` | `create_policy`, `evaluate_transfer` | Shared immutable object; read with `clock::timestamp_ms`. No mutable or consumable handle exists, which is why the parameter can only be `&Clock`. |
-| Events | `event::emit` | both modules | Five event structs, all `has copy, drop`. Emitted payloads are public and permanent. |
-| `transfer::public_transfer` | function call | both constructors | Legal because both structs carry `store` (§6.2, §8). |
-| `Coin<USDC>` | **not referenced** | — | No module imports `sui::coin`. No coin is held, split, joined or transferred: USDC movement belongs to the settlement path outside this package (§12, item 2). |
-| `UpgradeCap` | **not referenced** | — | Nothing in the package reads or constrains it (§8). |
-| `Table` / dynamic fields | **not used** | — | All state lives in the two structs; the allowlist is a plain `vector` (§7). |
+`Move.lock` (version 4, environment `testnet`) pins both `Sui` and `MoveStdlib` to `25e8dad32548bef9386a084f45e5ef233817d81b`. The address is `0x0`: the package is unpublished, so no on-chain object exists yet and no `Published.toml` is present.
 
 ---
 
-## 10. Move Version and Build
+## 12. Build, Version and Tests
 
 | Item | Value |
 |---|---|
-| Language edition | Move 2024 (`edition = "2024.beta"`) |
-| Syntax used | `public struct`, `public fun` / `public entry fun`, `let mut` |
-| Compiler | `sui move build` / `sui move test` from the Sui CLI |
-| Sui CLI used for verification | `sui 1.84.2-fdbc1e0e2ed8` (official `mainnet-v1.84.2` release binary) |
-| Sui framework (declared) | `rev = "framework/mainnet"` — a **branch**, not a pinned commit |
-| Sui framework (resolved) | `e83d69069e4023cce4a2dcde2b9c74384418fee1`, pinned in `Move.lock` |
-| Lockfile | `Move.lock` committed (pins Sui and MoveStdlib to the commit above) |
+| Edition | Move 2024 (`edition = "2024.beta"`) |
+| Syntax | `public struct`, `public fun`, method syntax (`policy.allowed_recipients.contains(&r)`), `vector[]` |
+| Sui CLI used for verification | `sui 1.85.2-e36218779b8c` (official `mainnet-v1.85.2` release binary) |
+| Framework (declared) | `rev = "framework/testnet"` (a branch) |
+| Framework (resolved) | `25e8dad32548bef9386a084f45e5ef233817d81b` (`Move.lock`) |
 | Package address | `0x0` (unpublished) |
+| Build | `sui move build` → exit 0, 19 linter warnings, no errors |
+| Tests | `sui move test` → `Test result: OK. Total tests: 35; passed: 35; failed: 0`, exit 0 |
+
+Warnings are style-only and none was fixed (the code is frozen): `WC02021` duplicate alias ×12, `WC09001` unused alias ×4, `WC09002` unused parameter (`bind_identity`'s `ctx`) ×1, `WC04037` deprecated `coin::create_currency` in `mock_usdc` ×1, `WC09011` unused constant (`ENotAdmin`) ×1.
+
+Reproduce:
 
 ```bash
-sui --version          # record this in the audit report
+sui --version          # 1.85.2-e36218779b8c
 sui move build
 sui move test
 ```
 
-**Reproducibility:** the dependency in `Move.toml` still tracks a branch, so a fresh resolution can pick a different framework commit. The resolved commit is now pinned in the committed `Move.lock` (`e83d69069e4023cce4a2dcde2b9c74384418fee1`), so any build that honours the lockfile is reproducible; deleting `Move.lock` or updating the resolver is not. Pinning `rev` to a commit hash in `Move.toml` is still recommended before mainnet (§12, item 7), because the lockfile protects the build but not the next resolution.
-
-**Verification (2026-11-30):** with `sui 1.84.2-fdbc1e0e2ed8`, `sui move build` exits 0 — no errors, seven linter warnings on the frozen source (`WSL01011` redundant `public entry` ×6, `WC04037` deprecated `vector::empty` ×1), none fixed — and `sui move test` reports `Test result: OK. Total tests: 23; passed: 23; failed: 0`. Verbatim output, timings and the test-side changes needed to compile: [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md).
+Verbatim output and per-test results: [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md). Edge-case mapping: [`docs/COVERAGE_MATRIX.md`](docs/COVERAGE_MATRIX.md).
 
 ---
 
-## 11. Worked Example
+## 13. Worked Example
 
-A complete onboarding and payment flow, written as a programmable transaction block (PTB) sketch. Names prefixed `$` are PTB results. Each numbered block is a separate transaction, signed as noted.
+Two flows, both starting from a published package with the caps held by a governance multisig.
+
+### 13.1 Onboarding
 
 ```move
-// Transaction 1 — principal registers the agent. Signed by the principal.
-// api_key_hash is computed off-chain (hash of the raw API key).
-agent_identity::register_agent(
-    @0xPRINCIPAL,                    // owner == sender
-    $api_key_hash,                   // vector<u8>, non-empty
-);
+// 1. Tx by the agent's operator (permissionless). $identity is shared; usable from the next tx.
+agent_identity::register_agent($registry, @0xAGENT, b"https://truslay.io/agents/42".to_string(), @0x6, ctx);
+// → AgentRegistered { agent_id: 1, owner: <sender>, agent: @0xAGENT }
 
-// Transaction 2 — principal creates the policy for that agent. Signed by the principal.
-// $agent_id comes from the AgentRegistered event (or object::id of the new Agent).
-spending_policy::create_policy(
-    $agent_id,                       // ID
-    50_000_000,                      // max per tx: 50 USDC at 6 decimals
-    500_000_000,                     // daily budget: 500 USDC at 6 decimals
-    @0x6,                            // Clock, immutable reference
-);
+// 2. Tx by the cap holder. 50 USDC per payment, 500 USDC per day, allowlist enforced.
+spending_policy::create_policy<USDC>($admin_sp, @0xAGENT, 50_000_000, 500_000_000, true, @0x6, ctx);
+// → PolicyCreated; policy shared; empty allowlist ⇒ every recipient denied until step 4
 
-// Transaction 3 — principal whitelists a payee. Signed by the principal (owner field).
-spending_policy::add_recipient(
-    $policy,                         // &mut SpendingPolicy
-    $payee_bytes,                    // canonical encoding decided off-chain
-);
+// 3. Tx by the cap holder. Bind the policy to identity #1 (must be active and own @0xAGENT).
+spending_policy::bind_identity<USDC>($admin_sp, $policy, $identity, ctx);
+// → IdentityBound { agent_id: 1 }
 
-// Transaction 4 — the payment path asks for approval.
-// NOTE: $policy is an owned object, so this transaction must be signed by the
-// address that owns it — in the default setup, the principal, not the agent key (§5).
-spending_policy::evaluate_transfer(
-    $policy,
-    $agent_id,                       // must equal policy.agent_id
-    $payee_bytes,                    // must be in the allowlist
-    12_000_000,                      // 12 USDC
-    @0x6,
-);
-// On success: daily_spent_usdc += 12_000_000 and TransferApproved is emitted.
-// On failure: the whole transaction aborts and daily_spent_usdc is unchanged.
-
-// Transaction 5 — the payment itself.
-// In this version this is a *separate* step that does not consume anything
-// produced by transaction 4. Nothing on-chain requires it to happen, and
-// nothing on-chain proves that the amount moved equals the amount approved.
+// 4. Tx by the cap holder. Allowlist the payee.
+spending_policy::add_recipient<USDC>($admin_sp, $policy, @0xPAYEE);
 ```
 
-The gap between transactions 4 and 5 is the reason the package is described as a decision layer rather than an enforcement layer (§12, item 2), and the signature requirement in transaction 4 is why an agent key alone cannot drive the flow (§5, §12 item 10).
+### 13.2 Payment through the atomic gate
+
+```move
+// One PTB, signed by @0xAGENT (gas sponsored by Truslay).
+spending_policy::check_and_update_with_identity<USDC>(
+    $policy, $identity, 12_000_000, @0xPAYEE, @0x6, ctx,
+);
+let part = coin::split(&mut $usdc, 12_000_000, ctx);
+transfer::public_transfer(part, @0xPAYEE);
+// Any abort in the first call reverts the split and the transfer.
+// Success: window_spent = 12_000_000, SpendApproved emitted.
+```
+
+### 13.3 Payment through a proof
+
+```move
+// Agent tx: budget is debited here; proof valid for 5 minutes.
+let proof = spending_policy::generate_approval_proof<USDC>(
+    $policy, $identity, 12_000_000, @0xPAYEE, 300_000, @0x6, ctx,
+);
+
+// Off-chain settlement service: checks proof_recipient / proof_amount /
+// proof_policy_id / proof_is_valid, moves the USDC, then burns the proof.
+spending_policy::consume_approval_proof(proof, @0x6);
+```
+
+### 13.4 Incident response
+
+```move
+// Immediate, reversible: stop issuing approvals, keep the configuration.
+spending_policy::pause_policy<USDC>($admin_sp, $policy);        // or pause_policy_as_owner($policy, ctx)
+
+// Identity kill switch: blocks every identity-aware path at once.
+agent_identity::revoke_agent($admin_id, $identity, @0x6);        // or revoke_agent_as_owner($identity, @0x6, ctx)
+
+// Terminal: zero the limits and latch the policy.
+spending_policy::revoke<USDC>($admin_sp, $policy);
+```
 
 ---
 
-## 12. Open Items Observed While Documenting
+## 14. Known Limitations
 
-Factual observations from writing this specification, **not** remediated in this commit. Listed so the auditor can confirm or reject them rather than rediscover them. Element-by-element detail and recommendations are in `AUDIT_FINDINGS_INTERNAL.md`.
+Stated plainly, because the audit must not assume a guarantee the code does not provide.
 
-1. **Revocation is not consulted.** `evaluate_transfer` takes no `&Agent` and never reads `active`; `assert_active` has no caller. A revoked agent still obtains approvals. (NOINV-1)
-2. **Approval is not bound to payment.** No object, capability or hot potato ties the approved `(recipient, amount)` to the coin movement that follows; a payment path that skips the policy is not blocked on-chain. (NOINV-2, §6)
-3. **No incident-response surface.** No `pause`/`unpause`, `update_limits` or `remove_recipient`; limits are fixed at creation and recipients can only be appended.
-4. **No reactivation path.** `revoke_agent` is irreversible.
-5. **Dead overflow guard.** The `+` aborts with the VM arithmetic error before `assert!(new_spent >= ...)` runs, so `E_ARITHMETIC_OVERFLOW (7)` can never surface (the `arithmetic_overflow_aborts` test asserts the VM error).
-6. **`create_policy` validates nothing.** It accepts any `ID` and any limits, including `max_per_tx_usdc == 0` or `daily_budget_usdc < max_per_tx_usdc`.
-7. **Framework revision not pinned in the manifest.** `rev = "framework/mainnet"` is a branch; `Move.lock` now pins the resolved commit (`e83d6906…fee1`), but the next resolution stays unconstrained, and there is no `Published.toml`.
-8. **`MS_PER_DAY` addition unchecked, and the window drifts.** `last_reset_timestamp + MS_PER_DAY` overflows only after ~584 million years — unreachable, but unchecked. The reset assigns `now` instead of advancing by whole windows, so the "rolling" window is really a restart-on-first-use window and two full budgets can be spent minutes apart across a boundary (NOINV-8).
-9. **`api_key_hash` is not unique, and it is published in the event.** Two agents may share a fingerprint, and the fingerprint is permanently in public event history.
-10. **Caller model is implicit and split.** `evaluate_transfer` has no sender check, while `add_recipient` checks the `owner` field; object ownership (which can be transferred, §8) decides who may evaluate. The agent's own key cannot call the approval in the default setup.
-11. **`E_UNAUTHORIZED` is `0` in both modules.** Correct per module, but abort code `0` alone is ambiguous across the package.
+### 14.1 An `ApprovalProof` is an internal capability, not a Circle-verified signature
+
+The proof is honored only by a settlement service that chooses to honor it. Sui has no ERC-20 allowance and Circle's `usdc::USDC` exposes no `approve`, so nothing at the Circle level consumes or verifies the proof. Any integration that treats a proof as permission to skip the atomic gate removes the only on-chain enforcement in the package (§8.2).
+
+### 14.2 `record_action` is permissionless
+
+It takes no `&AdminCap` and performs no sender check; it only requires `!revoked`. Any caller can therefore increment any active identity's `reputation` and emit a fabricated `AgentAction`. Reputation must be treated as self-reported, not as an independently verified score; `penalize` (admin-only) is the governor's correction. This is a **documented limitation**, scheduled to be closed in Q1 2027 by adding an `AdminCap` parameter (or a signer check) to `record_action`.
+
+### 14.3 No credential on-chain
+
+This version stores no API-key hash: identity is `owner` + `agent` addresses only. Off-chain authentication of the agent is the firewall's job; on-chain, the agent's authority is its signature over a transaction whose `ctx.sender()` equals `policy.agent`. There is consequently no on-chain evidence of key rotation, and `agent` is immutable by design.
+
+### 14.4 Time and arithmetic edges
+
+- The window restarts at `now` on the first check after expiry, rather than advancing by whole windows, so two full budgets can be spent minutes apart across a boundary.
+- `window_start_ms + DAY_MS` and `now + validity_ms` are unchecked `u64` additions; both overflow only after ~584 million years of clock time.
+- `validity_ms = 0` produces a proof that is already expired at settlement, burning its budget.
+- `set_limits` can lower `max_daily` below the current `window_spent`; the policy then cannot spend until the window rolls. That is a fail-closed state, not a bypass, but it is a configuration footgun.
+
+### 14.5 Two kill switches, two scopes
+
+`check_and_update` (path 1, no identity) checks `policy.revoked` / `policy.paused` but **not** `identity.revoked`. Revoking the identity therefore blocks `check_and_update_with_identity`, `generate_approval_proof` and `bind_identity`, while a policy that still uses the non-identity variant keeps working until it is paused or revoked itself. The identity-aware variant exists precisely to close this, and is the recommended entry point for the Q1 2027 integration; until then, incident response must pause or revoke the policy as well (§13.4).
+
+### 14.6 Governance is a capability without a built-in policy
+
+Nothing constrains who holds either `AdminCap`, how many exist, or whether the `UpgradeCap` is burned. Both caps are minted to the publisher at `init`; a production deployment should move them to a multisig and decide the upgrade policy before publishing (§10).
+
+### 14.7 No event assertions in tests
+
+`sui::test_scenario` exposes no event store to Move unit tests, so the 18 event types are verified by source inspection, not by assertion (§15.3).
 
 ---
 
-## 13. Verification Record and Tests
+## 15. Verification Record
 
-### 13.1 Documentation-to-code alignment
+### 15.1 Documentation-to-code alignment
 
-Every element below was re-read in the source and compared with this document. All match; the private helpers were the only gap found in the previous revision and now have their own subsections (§2.8).
-
-| Element | Count | Where documented | Signature / value matches code |
-|---|---|---|---|
-| `agent_identity` public functions | 7 | §1.5–§1.9 | Yes |
-| `spending_policy` public functions | 9 | §2.5–§2.7, §2.9 | Yes |
-| Private helpers | 2 | §2.8 | Yes |
-| Structs | 2 | §1.3, §2.3 | Yes (fields, order, abilities) |
-| Events | 5 | §1.4, §2.4 | Yes (fields, `copy, drop`) |
-| Constants | 12 (3 + 9, including `MS_PER_DAY`) | §1.2, §2.2 | Yes (names, values, purpose) |
-| Abort conditions | 10 assert sites | §1.5–§1.8, §2.6–§2.7 | Yes (codes and order) |
-
-### 13.2 Test coverage
-
-Unit tests live in `tests/` and use `sui::test_scenario` plus the `#[test_only]` clock helpers (`clock::create_for_testing`, `set_for_testing`, `destroy_for_testing`). They exercise the public API only; no module internals are poked.
-
-| File | Tests | What is covered |
+| Element | Count | Where documented |
 |---|---|---|
-| `tests/spending_policy_tests.move` | 12 | happy path; both limits at their exact boundary; per-tx exceeded; daily budget exceeded on a second transfer; 24 h reset; recipient not whitelisted; empty recipient; zero amount; foreign `agent_id`; `add_recipient` by non-owner; `u64` overflow; and one test that documents the current revocation gap |
-| `tests/agent_identity_tests.move` | 6 | registration (owner, hash, active); foreign owner rejected; empty hash rejected; revocation deactivates; revocation by non-owner rejected; `assert_active` aborts for a revoked agent |
-| `tests/boundary_tests.move` | 5 | empty allowlist denies every recipient; duplicated recipient is ignored; `add_recipient` rejects an empty identifier; the window does not reset one millisecond before 24 h; revocation is idempotent |
-| **Total** | **23** | public API only; no module internals are poked |
+| `agent_identity` public functions | 21 (incl. 2 `#[test_only]`) | §1.6–§1.8 |
+| `spending_policy` public functions | 37 (incl. 2 `#[test_only]`) | §2.6–§2.11 |
+| Private helpers | 4 (`is_valid_metadata`, `validate_and_debit`, `assert_identity_binding`, `pause_internal`) | §2.10, §1.8 |
+| Structs | 7 (2 caps, registry, identity, policy, proof, 1 mock fixture) | §1.4, §2.4 |
+| Events | 18 (5 + 13) | §1.5, §2.5 |
+| Constants | 3 (`MAX_METADATA_LEN`, `DAY_MS`, `MAX_RECIPIENTS`) | §1.2, §2.2 |
+| Abort codes | 19 (6 + 13) | §1.3, §2.3 |
 
-```bash
-sui move test
-```
+### 15.2 Test suite
 
-**Execution status (2026-11-30):** compiled and executed with `sui 1.84.2-fdbc1e0e2ed8` — build exit 0, `Test result: OK. Total tests: 23; passed: 23; failed: 0`. The suites as first authored had never been compiled and failed with 25 occurrences of `error[EC06001]: unused value without 'drop'` in `#[expected_failure]` tests, because a deliberate abort leaves the `Scenario`, `Agent`, `SpendingPolicy` and `Clock` values live. The fix stayed inside `tests/`: an unreachable cleanup call after each expected abort (a `cleanup` helper) and `vector[]` in place of the deprecated `vector::empty`. No assertion, abort code or expectation was changed, and `sources/` digests are unchanged. Verbatim output: [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md).
+| File | Tests | Covers |
+|---|---|---|
+| `tests/spending_policy_tests.move` | 22 | happy path, sender gate, per-tx and daily limits, zero amount, allowlist (enforcement, empty list, add + dedupe), 24 h boundary, revoke (blocking, irreversibility), pause/unpause (admin and owner), stranger rejected, `set_limits` validation, proof happy path, proof requires binding, proof blocked after identity revocation, expired proof, paused policy issues no proof, identity-aware check after revocation |
+| `tests/agent_identity_tests.move` | 13 | sequential ids, owner/agent/metadata recorded, zero agent address, empty metadata, metadata rotation, reputation accrual, governor penalty via cap, penalty floor at zero, revoke idempotence, `assert_active` after revoke, `record_action` after revoke, `update_metadata` after revoke, owner-path revocation rejects a stranger |
+| **Total** | **35** | public API only; no module internals are poked |
 
-### 13.3 Gaps in this verification
+### 15.3 Gaps
 
-- The tests cover the public API only: `sui::test_scenario` exposes no event store, so the five events are verified by source inspection, not by assertion.
-- No property-based, fuzz or gas-metering test exists, so the invariants in §4.1 are argued by inspection plus the 23 unit tests; gas cost and allowlist growth are not measured.
-- Nothing here was checked against a published package, because none exists (`0x0`).
+- Events are not asserted (no event store in `sui::test_scenario`).
+- No fuzzing, property-based testing or gas metering; §4 is argued by inspection plus the 35 tests.
+- Nothing is exercised against a published package (`0x0`) or real Circle USDC; the currency is the `MOCK_USDC` fixture.
+- The `ApprovalProof` settlement flow is tested up to consumption; no test moves real funds.
 
 ---
 
-*Document version 3.3 — unifies the baseline reference on the frozen commit `2309cafb6bea3fcad04b123d72f774f95e216ad5`, kept as the single delivery identifier throughout (3.2 recorded the executed build and test run — Sui 1.84.2, build exit 0, 23/23 tests passing — and the committed `Move.lock` in §10, §13.2 and §12). Prepared for HackenProof Contract No. 23112026/01.*
+*Document version 4.0 — rewritten for the final `agent_firewall` state (package rename, `check_and_update` and `check_and_update_with_identity` in place of `evaluate_transfer`, the `ApprovalProof` capability system, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle settlement model, 35 tests verified with `sui 1.85.2-e36218779b8c`). Supersedes rev. 3.3, which described `truslay_contracts` at commit `2309caf`. Prepared for HackenProof Contract No. 23112026/01.*
