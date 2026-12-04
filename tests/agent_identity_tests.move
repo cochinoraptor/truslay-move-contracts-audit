@@ -1,118 +1,307 @@
-// Test-only module: unit tests for `truslay_contracts::agent_identity`.
-// Run with: sui move test
 #[test_only]
-module truslay_contracts::agent_identity_tests;
-
-use std::vector;
-use sui::test_scenario::{Self as ts};
-use truslay_contracts::agent_identity::{Self, Agent};
-
-const OWNER: address = @0xA11CE;
-const STRANGER: address = @0xBAD;
-/// 12 bytes: "api-key-hash".
-const API_KEY_HASH: vector<u8> = b"api-key-hash";
-const API_KEY_HASH_LEN: u64 = 12;
-
-// Abort codes asserted below mirror the module constants:
-//   E_UNAUTHORIZED=0 E_AGENT_INACTIVE=1 E_INVALID_API_KEY_HASH=2
-
-#[test]
-fun register_agent_creates_active_agent() {
-    let mut scenario = ts::begin(OWNER);
-    agent_identity::register_agent(OWNER, API_KEY_HASH, scenario.ctx());
-
-    scenario.next_tx(OWNER);
-    {
-        let agent = ts::take_from_sender<Agent>(&scenario);
-
-        assert!(agent_identity::owner(&agent) == OWNER, 1);
-        assert!(agent_identity::active(&agent), 2);
-        assert!(agent_identity::verify_agent(&agent), 3);
-        assert!(
-            vector::length(agent_identity::api_key_hash(&agent)) == API_KEY_HASH_LEN, 4
-        );
-        // Guard must not abort for an active agent.
-        agent_identity::assert_active(&agent);
-
-        ts::return_to_sender(&scenario, agent);
+module agent_firewall::agent_identity_tests {
+    use std::string;
+    use sui::clock;
+    use sui::test_scenario::{Self, Scenario};
+    use agent_firewall::agent_identity::{
+        Self, AdminCap, AgentIdentity, AgentRegistry,
     };
 
-    scenario.end();
-}
+    const PUBLISHER: address = @0xC0FFEE;
+    const USER: address = @0xA11CE;
+    const STRANGER: address = @0xBAD;
+    const RECIPIENT: address = @0xB0B;
 
-#[test]
-#[expected_failure(abort_code = 0, location = truslay_contracts::agent_identity)]
-fun register_agent_rejects_foreign_owner() {
-    // Registering an agent on behalf of another address must fail (E_UNAUTHORIZED).
-    let mut scenario = ts::begin(OWNER);
-    agent_identity::register_agent(STRANGER, API_KEY_HASH, scenario.ctx());
-    scenario.end();
-}
+    // Abort codes mirror the module constants (module-private, so numeric here):
+    //   ENotAdmin=1 EAgentRevoked=2 EMetadataTooLong=3 EInvalidAgent=4 ENotOwner=5
 
-#[test]
-#[expected_failure(abort_code = 2, location = truslay_contracts::agent_identity)]
-fun register_agent_rejects_empty_api_key_hash() {
-    let mut scenario = ts::begin(OWNER);
-    agent_identity::register_agent(OWNER, vector[], scenario.ctx());
-    scenario.end();
-}
+    /// The runner does not execute `init` (DECISIONS.md D9): build the shared
+    /// registry and hand the cap to PUBLISHER, then open a tx where PUBLISHER owns it.
+    fun setup(scenario: &mut Scenario) {
+        agent_identity::share_registry_for_testing(scenario.ctx());
+        let admin = agent_identity::mint_admin_for_testing(scenario.ctx());
+        sui::transfer::public_transfer(admin, PUBLISHER);
+        scenario.next_tx(PUBLISHER);
+    }
 
-#[test]
-fun revoke_agent_deactivates_agent() {
-    let mut scenario = ts::begin(OWNER);
-    agent_identity::register_agent(OWNER, API_KEY_HASH, scenario.ctx());
-
-    scenario.next_tx(OWNER);
-    {
-        let mut agent = ts::take_from_sender<Agent>(&scenario);
-        assert!(agent_identity::active(&agent), 1);
-
-        agent_identity::revoke_agent(&mut agent, scenario.ctx());
-
-        assert!(!agent_identity::active(&agent), 2);
-        assert!(!agent_identity::verify_agent(&agent), 3);
-        // Identity is retained after revocation.
-        assert!(agent_identity::owner(&agent) == OWNER, 4);
-        assert!(
-            vector::length(agent_identity::api_key_hash(&agent)) == API_KEY_HASH_LEN, 5
+    fun register(scenario: &mut Scenario, agent: address): u64 {
+        let mut registry: AgentRegistry = scenario.take_shared();
+        let clock = clock::create_for_testing(scenario.ctx());
+        let id = agent_identity::register_agent(
+            &mut registry,
+            agent,
+            string::utf8(b"https://example.com/agent.json"),
+            &clock,
+            scenario.ctx(),
         );
+        clock::destroy_for_testing(clock);
+        test_scenario::return_shared(registry);
+        // Fresh tx with the same sender: the identity shared above is reachable
+        // only from the next transaction.
+        let sender = scenario.ctx().sender();
+        scenario.next_tx(sender);
+        id
+    }
 
-        ts::return_to_sender(&scenario, agent);
-    };
+    fun take_identity(scenario: &Scenario): AgentIdentity {
+        scenario.take_shared()
+    }
 
-    scenario.end();
-}
+    // ===== Registration =====
 
-#[test]
-#[expected_failure(abort_code = 0, location = truslay_contracts::agent_identity)]
-fun revoke_agent_by_non_owner_aborts() {
-    let mut scenario = ts::begin(OWNER);
-    agent_identity::register_agent(OWNER, API_KEY_HASH, scenario.ctx());
+    /// Ids are assigned sequentially from 1 and the registry counter grows.
+    #[test]
+    fun register_assigns_sequential_ids() {
+        let mut scenario = test_scenario::begin(PUBLISHER);
+        setup(&mut scenario);
+        let id1 = register(&mut scenario, user_agent());
+        let id2 = register(&mut scenario, user_agent());
+        assert!(id1 == 1, 100);
+        assert!(id2 == 2, 101);
+        {
+            let registry: AgentRegistry = scenario.take_shared();
+            assert!(agent_identity::total_agents(&registry) == 2, 102);
+            test_scenario::return_shared(registry);
+        };
+        scenario.end();
+    }
 
-    scenario.next_tx(OWNER);
-    // Object is taken while `OWNER` is the sender, then revoked under `STRANGER`'s tx.
-    let mut agent = ts::take_from_sender<Agent>(&scenario);
-    scenario.next_tx(STRANGER);
-    agent_identity::revoke_agent(&mut agent, scenario.ctx());
+    /// The identity records owner, operational agent and a zero reputation.
+    #[test]
+    fun identity_has_owner_and_metadata() {
+        let mut scenario = test_scenario::begin(PUBLISHER);
+        setup(&mut scenario);
+        let _id = register(&mut scenario, user_agent());
+        let identity = take_identity(&scenario);
+        assert!(agent_identity::owner_of(&identity) == PUBLISHER, 110);
+        assert!(agent_identity::agent_of(&identity) == user_agent(), 111);
+        assert!(agent_identity::reputation(&identity) == 0, 112);
+        assert!(agent_identity::verify_agent(&identity), 113);
+        assert!(agent_identity::is_revoked(&identity) == false, 114);
+        test_scenario::return_shared(identity);
+        scenario.end();
+    }
 
-    // Unreachable: the abort above ends the test. Present so that the non-`drop`
-    // values (`Scenario`, `Agent`) are consumed on the static path.
-    ts::return_to_sender(&scenario, agent);
-    scenario.end();
-}
+    #[test]
+    #[expected_failure(abort_code = 4, location = agent_firewall::agent_identity)]
+    fun register_rejects_zero_agent_address() {
+        let mut scenario = test_scenario::begin(PUBLISHER);
+        setup(&mut scenario);
+        let _id = register(&mut scenario, @0x0);
+        scenario.end();
+    }
 
-#[test]
-#[expected_failure(abort_code = 1, location = truslay_contracts::agent_identity)]
-fun assert_active_aborts_for_revoked_agent() {
-    let mut scenario = ts::begin(OWNER);
-    agent_identity::register_agent(OWNER, API_KEY_HASH, scenario.ctx());
+    #[test]
+    #[expected_failure(abort_code = 3, location = agent_firewall::agent_identity)]
+    fun register_rejects_empty_metadata() {
+        let mut scenario = test_scenario::begin(PUBLISHER);
+        setup(&mut scenario);
+        let mut registry: AgentRegistry = scenario.take_shared();
+        let clock = clock::create_for_testing(scenario.ctx());
+        let _id = agent_identity::register_agent(
+            &mut registry, PUBLISHER, string::utf8(b""), &clock, scenario.ctx(),
+        );
+        clock::destroy_for_testing(clock);
+        test_scenario::return_shared(registry);
+        scenario.end();
+    }
 
-    scenario.next_tx(OWNER);
-    let mut agent = ts::take_from_sender<Agent>(&scenario);
-    agent_identity::revoke_agent(&mut agent, scenario.ctx());
-    agent_identity::assert_active(&agent);
+    // ===== Metadata =====
 
-    // Unreachable: `assert_active` aborts for a revoked agent.
-    ts::return_to_sender(&scenario, agent);
-    scenario.end();
+    #[test]
+    fun update_metadata_rotates_uri() {
+        let mut scenario = test_scenario::begin(PUBLISHER);
+        setup(&mut scenario);
+        let _id = register(&mut scenario, user_agent());
+        {
+            let admin: AdminCap = scenario.take_from_sender();
+            let mut identity = take_identity(&scenario);
+            let clock = clock::create_for_testing(scenario.ctx());
+            agent_identity::update_metadata(
+                &admin, &mut identity, string::utf8(b"ipfs://rotated"), &clock,
+            );
+            clock::destroy_for_testing(clock);
+            assert!(
+                agent_identity::metadata_uri(&identity) == string::utf8(b"ipfs://rotated"),
+                120,
+            );
+            test_scenario::return_shared(identity);
+            scenario.return_to_sender(admin);
+        };
+        scenario.end();
+    }
+
+    // ===== Actions / reputation =====
+
+    /// record_action bumps reputation while the identity is active.
+    #[test]
+    fun record_action_builds_reputation() {
+        let mut scenario = test_scenario::begin(PUBLISHER);
+        setup(&mut scenario);
+        let _id = register(&mut scenario, user_agent());
+        {
+            let mut identity = take_identity(&scenario);
+            let clock = clock::create_for_testing(scenario.ctx());
+            agent_identity::record_action(
+                &mut identity,
+                string::utf8(b"payment"),
+                29_990_000,
+                RECIPIENT,
+                &clock,
+            );
+            clock::destroy_for_testing(clock);
+            assert!(agent_identity::reputation(&identity) == 1, 130);
+            test_scenario::return_shared(identity);
+        };
+        scenario.end();
+    }
+
+    /// PATCHED BEHAVIOUR: penalize now requires the AdminCap, so an address
+    /// argument can no longer be spoofed to impersonate the governor.
+    #[test]
+    fun governor_penalizes_via_cap() {
+        let mut scenario = test_scenario::begin(PUBLISHER);
+        setup(&mut scenario);
+        let _id = register(&mut scenario, user_agent());
+        {
+            let admin: AdminCap = scenario.take_from_sender();
+            let mut identity = take_identity(&scenario);
+            let clock = clock::create_for_testing(scenario.ctx());
+            agent_identity::record_action(
+                &mut identity, string::utf8(b"payment"), 1, RECIPIENT, &clock,
+            );
+            agent_identity::penalize(&admin, &mut identity, 1, &clock);
+            clock::destroy_for_testing(clock);
+            assert!(agent_identity::reputation(&identity) == 0, 131);
+            test_scenario::return_shared(identity);
+            scenario.return_to_sender(admin);
+        };
+        scenario.end();
+    }
+
+    /// Reputation floors at zero.
+    #[test]
+    fun penalize_floors_at_zero() {
+        let mut scenario = test_scenario::begin(PUBLISHER);
+        setup(&mut scenario);
+        let _id = register(&mut scenario, user_agent());
+        {
+            let admin: AdminCap = scenario.take_from_sender();
+            let mut identity = take_identity(&scenario);
+            let clock = clock::create_for_testing(scenario.ctx());
+            agent_identity::penalize(&admin, &mut identity, 10, &clock);
+            clock::destroy_for_testing(clock);
+            assert!(agent_identity::reputation(&identity) == 0, 132);
+            test_scenario::return_shared(identity);
+            scenario.return_to_sender(admin);
+        };
+        scenario.end();
+    }
+
+    // ===== Kill switch =====
+
+    /// Revocation flips the flag and is idempotent (a retried incident-response
+    /// transaction must not abort).
+    #[test]
+    fun revoke_is_idempotent() {
+        let mut scenario = test_scenario::begin(PUBLISHER);
+        setup(&mut scenario);
+        let _id = register(&mut scenario, user_agent());
+        {
+            let admin: AdminCap = scenario.take_from_sender();
+            let mut identity = take_identity(&scenario);
+            let clock = clock::create_for_testing(scenario.ctx());
+            agent_identity::revoke_agent(&admin, &mut identity, &clock);
+            agent_identity::revoke_agent(&admin, &mut identity, &clock);
+            clock::destroy_for_testing(clock);
+            assert!(agent_identity::is_revoked(&identity), 140);
+            assert!(agent_identity::verify_agent(&identity) == false, 141);
+            test_scenario::return_shared(identity);
+            scenario.return_to_sender(admin);
+        };
+        scenario.end();
+    }
+
+    #[test]
+    #[expected_failure(abort_code = 2, location = agent_firewall::agent_identity)]
+    fun assert_active_aborts_after_revoke() {
+        let mut scenario = test_scenario::begin(PUBLISHER);
+        setup(&mut scenario);
+        let _id = register(&mut scenario, user_agent());
+        {
+            let admin: AdminCap = scenario.take_from_sender();
+            let mut identity = take_identity(&scenario);
+            let clock = clock::create_for_testing(scenario.ctx());
+            agent_identity::revoke_agent(&admin, &mut identity, &clock);
+            clock::destroy_for_testing(clock);
+            // Kill switch: must abort with EAgentRevoked.
+            agent_identity::assert_active(&identity);
+            test_scenario::return_shared(identity);
+            scenario.return_to_sender(admin);
+        };
+        scenario.end();
+    }
+
+    #[test]
+    #[expected_failure(abort_code = 2, location = agent_firewall::agent_identity)]
+    fun record_action_aborts_after_revoke() {
+        let mut scenario = test_scenario::begin(PUBLISHER);
+        setup(&mut scenario);
+        let _id = register(&mut scenario, user_agent());
+        {
+            let admin: AdminCap = scenario.take_from_sender();
+            let mut identity = take_identity(&scenario);
+            let clock = clock::create_for_testing(scenario.ctx());
+            agent_identity::revoke_agent(&admin, &mut identity, &clock);
+            agent_identity::record_action(
+                &mut identity, string::utf8(b"payment"), 1, RECIPIENT, &clock,
+            );
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(identity);
+            scenario.return_to_sender(admin);
+        };
+        scenario.end();
+    }
+
+    /// Revocation is terminal: metadata cannot be rewritten afterwards.
+    #[test]
+    #[expected_failure(abort_code = 2, location = agent_firewall::agent_identity)]
+    fun update_metadata_aborts_after_revoke() {
+        let mut scenario = test_scenario::begin(PUBLISHER);
+        setup(&mut scenario);
+        let _id = register(&mut scenario, user_agent());
+        {
+            let admin: AdminCap = scenario.take_from_sender();
+            let mut identity = take_identity(&scenario);
+            let clock = clock::create_for_testing(scenario.ctx());
+            agent_identity::revoke_agent(&admin, &mut identity, &clock);
+            agent_identity::update_metadata(
+                &admin, &mut identity, string::utf8(b"ipfs://late"), &clock,
+            );
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(identity);
+            scenario.return_to_sender(admin);
+        };
+        scenario.end();
+    }
+
+    /// A stranger cannot use the owner path.
+    #[test]
+    #[expected_failure(abort_code = 5, location = agent_firewall::agent_identity)]
+    fun revoke_as_owner_rejects_stranger() {
+        let mut scenario = test_scenario::begin(PUBLISHER);
+        setup(&mut scenario);
+        let _id = register(&mut scenario, user_agent());
+        scenario.next_tx(STRANGER);
+        {
+            let mut identity = take_identity(&scenario);
+            let clock = clock::create_for_testing(scenario.ctx());
+            agent_identity::revoke_agent_as_owner(&mut identity, &clock, scenario.ctx());
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(identity);
+        };
+        scenario.end();
+    }
+
+    fun user_agent(): address { USER }
 }

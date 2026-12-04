@@ -1,12 +1,16 @@
 [package]
-name = "truslay_contracts"
+name = "agent_firewall"
 edition = "2024.beta"
-# Auditors: package manifest for Truslay Sui Move contracts.
-# Dependencies pinned to Sui framework; review framework revision before mainnet deployment.
+license = "BSL-1.1"
+authors = ["Decisium"]
+# Auditors: this is the manifest for the Truslay agent firewall Move package.
+# It mirrors Decisium/contracts/agent_firewall/Move.toml exactly; the package
+# name and address alias MUST match the `module agent_firewall::` declarations
+# in sources/, otherwise the package does not build.
+# Dependencies pinned to the Sui framework; review the revision before mainnet.
 
 [dependencies]
-Sui = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "framework/mainnet" }
+Sui = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "framework/testnet" }
 
 [addresses]
-truslay_contracts = "0x0"
-sui = "0x2"
+agent_firewall = "0x0"

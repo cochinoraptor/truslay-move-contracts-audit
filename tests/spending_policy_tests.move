@@ -1,332 +1,619 @@
-// Test-only module: unit tests for `truslay_contracts::spending_policy`.
-// Run with: sui move test
 #[test_only]
-module truslay_contracts::spending_policy_tests;
+module agent_firewall::spending_policy_tests {
+    use std::string;
+    use sui::clock;
+    use sui::sui::SUI;
+    use sui::test_scenario::{Self, Scenario};
+    use agent_firewall::agent_identity::{Self, AgentIdentity, AgentRegistry};
+    use agent_firewall::spending_policy::{Self, AdminCap, SpendingPolicy};
 
-use std::vector;
-use sui::clock::{Self, Clock};
-use sui::object::{Self, ID};
-use sui::test_scenario::{Self as ts, Scenario};
-use truslay_contracts::agent_identity::{Self, Agent};
-use truslay_contracts::spending_policy::{Self, SpendingPolicy};
+    const ADMIN: address = @0xC0FFEE;
+    const AGENT: address = @0xA11CE;
+    const OTHER: address = @0xBEEF;
+    const RECIPIENT: address = @0xB0B;
+    const FOREIGN: address = @0xDEAD;
+    const MS_PER_DAY: u64 = 86_400_000;
 
-/// Policy owner / agent owner used by most tests.
-const OWNER: address = @0xA11CE;
-/// Whitelisted recipient identifier.
-const RECIPIENT: vector<u8> = b"recipient-one";
-/// Recipient identifier that is never added to the whitelist.
-const FOREIGN_RECIPIENT: vector<u8> = b"recipient-foreign";
-const API_KEY_HASH: vector<u8> = b"api-key-hash";
-const MAX_U64: u64 = 0xFFFF_FFFF_FFFF_FFFF;
+    // Abort codes mirror the module constants (module-private, so numeric here):
+    // spending_policy: ENotAgent=1 EExceedsPerTx=2 EExceedsDaily=3
+    //   ERecipientNotAllowed=4 EPolicyPaused=5 EPolicyRevoked=6 EInvalidAmount=7
+    //   EZeroAddress=8 ENotOwner=9 EProofExpired=10 EIdentityMismatch=11
+    //   ETooManyRecipients=12 EIdentityNotBound=13
+    // agent_identity: EAgentRevoked=2
 
-// Abort codes asserted below mirror the module constants. Move constants are module-private,
-// so the numeric value is used with `location` pinned to the emitting module:
-//   spending_policy: E_UNAUTHORIZED=0 E_AGENT_MISMATCH=1 E_MAX_PER_TX_EXCEEDED=2
-//                    E_DAILY_BUDGET_EXCEEDED=3 E_RECIPIENT_NOT_ALLOWED=4 E_INVALID_AMOUNT=5
-//                    E_INVALID_RECIPIENT=6 E_ARITHMETIC_OVERFLOW=7
+    // ===== Helpers =====
 
-// ===== Helpers =====
-
-/// Registers an active agent, creates a policy for it and whitelists `RECIPIENT`.
-/// Leaves the scenario in transaction 2 with the policy owned by `OWNER`.
-fun setup(max_per_tx: u64, daily_budget: u64): (Scenario, Clock, ID) {
-    let mut scenario = ts::begin(OWNER);
-    let clock = clock::create_for_testing(scenario.ctx());
-
-    // txn 0: create the agent identity.
-    agent_identity::register_agent(OWNER, API_KEY_HASH, scenario.ctx());
-
-    // txn 1: read the agent id and create the policy bound to it.
-    scenario.next_tx(OWNER);
-    let agent_id = {
-        let agent = ts::take_from_sender<Agent>(&scenario);
-        let id = object::id(&agent);
-        ts::return_to_sender(&scenario, agent);
-        id
-    };
-    spending_policy::create_policy(agent_id, max_per_tx, daily_budget, &clock, scenario.ctx());
-
-    // txn 2: whitelist one recipient.
-    scenario.next_tx(OWNER);
-    {
-        let mut policy = take_policy(&scenario);
-        spending_policy::add_recipient(&mut policy, RECIPIENT, scenario.ctx());
-        ts::return_to_sender(&scenario, policy);
-    };
-
-    (scenario, clock, agent_id)
-}
-
-fun take_policy(scenario: &Scenario): SpendingPolicy {
-    ts::take_from_sender<SpendingPolicy>(scenario)
-}
-
-/// Drops the values a `#[test]` must consume on its static path. Tests that abort on
-/// purpose never reach this call; it exists only to satisfy the "unused value without
-/// 'drop'" check for `Scenario`, `SpendingPolicy` and `Clock`.
-fun cleanup(scenario: Scenario, policy: SpendingPolicy, clock: Clock) {
-    ts::return_to_sender(&scenario, policy);
-    clock::destroy_for_testing(clock);
-    scenario.end();
-}
-
-// ===== Happy path =====
-
-#[test]
-fun happy_path_transfer_is_approved() {
-    let (mut scenario, clock, agent_id) = setup(1_000, 5_000);
-
-    scenario.next_tx(OWNER);
-    {
-        let mut policy = take_policy(&scenario);
-        assert!(spending_policy::daily_spent_usdc(&policy) == 0, 0);
-
-        spending_policy::evaluate_transfer(
-            &mut policy, agent_id, RECIPIENT, 250, &clock, scenario.ctx()
+    /// Mints the cap, shares a policy for AGENT, and leaves ADMIN as the tx sender
+    /// with the cap in its inventory.
+    fun setup(scenario: &mut Scenario, max_per_tx: u64, max_daily: u64, whitelist: bool) {
+        let admin = spending_policy::mint_admin_for_testing(scenario.ctx());
+        let clock = clock::create_for_testing(scenario.ctx());
+        spending_policy::share_policy_for_testing<SUI>(
+            &admin, AGENT, max_per_tx, max_daily, whitelist, &clock, scenario.ctx(),
         );
+        clock::destroy_for_testing(clock);
+        sui::transfer::public_transfer(admin, ADMIN);
+        scenario.next_tx(ADMIN);
+    }
 
-        assert!(spending_policy::daily_spent_usdc(&policy) == 250, 1);
-        assert!(spending_policy::max_per_tx_usdc(&policy) == 1_000, 2);
-        assert!(spending_policy::daily_budget_usdc(&policy) == 5_000, 3);
-        assert!(spending_policy::agent_id(&policy) == agent_id, 4);
-        assert!(spending_policy::owner(&policy) == OWNER, 5);
+    /// setup + a shared identity for AGENT + policy/identity binding by ADMIN.
+    /// Returns the identity's agent_id.
+    fun setup_bound(scenario: &mut Scenario, max_per_tx: u64, max_daily: u64): u64 {
+        setup(scenario, max_per_tx, max_daily, false);
 
-        ts::return_to_sender(&scenario, policy);
-    };
-
-    clock::destroy_for_testing(clock);
-    scenario.end();
-}
-
-// ===== Boundary values =====
-
-#[test]
-fun exact_limits_are_allowed() {
-    // amount == max_per_tx == daily_budget must be accepted (inclusive upper bounds).
-    let (mut scenario, clock, agent_id) = setup(1_000, 1_000);
-
-    scenario.next_tx(OWNER);
-    {
-        let mut policy = take_policy(&scenario);
-        spending_policy::evaluate_transfer(
-            &mut policy, agent_id, RECIPIENT, 1_000, &clock, scenario.ctx()
+        agent_identity::share_registry_for_testing(scenario.ctx());
+        // A shared object is reachable only from the next transaction.
+        scenario.next_tx(ADMIN);
+        let mut registry: AgentRegistry = scenario.take_shared();
+        let clock = clock::create_for_testing(scenario.ctx());
+        let agent_id = agent_identity::register_agent(
+            &mut registry,
+            AGENT,
+            string::utf8(b"ipfs://agent-metadata"),
+            &clock,
+            scenario.ctx(),
         );
-        assert!(spending_policy::daily_spent_usdc(&policy) == 1_000, 1);
-        ts::return_to_sender(&scenario, policy);
-    };
+        clock::destroy_for_testing(clock);
+        test_scenario::return_shared(registry);
 
-    clock::destroy_for_testing(clock);
-    scenario.end();
-}
+        // Fresh tx: the identity created above is now in the shared pool.
+        scenario.next_tx(ADMIN);
 
-#[test]
-#[expected_failure(abort_code = 2, location = truslay_contracts::spending_policy)]
-fun per_tx_limit_exceeded_aborts() {
-    // 1_001 > max_per_tx 1_000 => E_MAX_PER_TX_EXCEEDED.
-    let (mut scenario, clock, agent_id) = setup(1_000, 5_000);
+        let admin: AdminCap = scenario.take_from_sender();
+        let mut policy: SpendingPolicy<SUI> = scenario.take_shared();
+        {
+            let identity: AgentIdentity = scenario.take_shared();
+            spending_policy::bind_identity<SUI>(&admin, &mut policy, &identity, scenario.ctx());
+            test_scenario::return_shared(identity);
+        };
+        assert!(spending_policy::identity_bound(&policy), 900);
+        assert!(spending_policy::agent_identity_id(&policy) == agent_id, 901);
+        test_scenario::return_shared(policy);
+        scenario.return_to_sender(admin);
+        // Objects returned above are reachable only from the next transaction.
+        scenario.next_tx(ADMIN);
+        agent_id
+    }
 
-    scenario.next_tx(OWNER);
-    let mut policy = take_policy(&scenario);
-    spending_policy::evaluate_transfer(
-        &mut policy, agent_id, RECIPIENT, 1_001, &clock, scenario.ctx()
-    );
+    fun take_admin(scenario: &mut Scenario): AdminCap {
+        scenario.take_from_sender()
+    }
 
-    cleanup(scenario, policy, clock);
-}
+    /// The two modules each mint their own `AdminCap`, and they are distinct,
+    /// incompatible types on purpose. `take_admin` above returns
+    /// `spending_policy::AdminCap`; privileged `agent_identity` paths need the
+    /// identity module's cap, built here with its test-only constructor because
+    /// the test runner never executes `init`.
+    fun take_identity_admin(scenario: &mut Scenario): agent_identity::AdminCap {
+        agent_identity::mint_admin_for_testing(scenario.ctx())
+    }
 
-#[test]
-#[expected_failure(abort_code = 3, location = truslay_contracts::spending_policy)]
-fun daily_budget_exceeded_on_second_transfer_aborts() {
-    // 1_000 passes, then 600 would total 1_600 > 1_500 => E_DAILY_BUDGET_EXCEEDED.
-    let (mut scenario, clock, agent_id) = setup(1_000, 1_500);
+    fun take_policy(scenario: &Scenario): SpendingPolicy<SUI> {
+        scenario.take_shared()
+    }
 
-    scenario.next_tx(OWNER);
-    {
-        let mut policy = take_policy(&scenario);
-        spending_policy::evaluate_transfer(
-            &mut policy, agent_id, RECIPIENT, 1_000, &clock, scenario.ctx()
+    // ===== Atomic gate: happy path and limits =====
+
+    /// Happy path: the gate debits the window and the lifetime counters.
+    #[test]
+    fun check_and_update_happy_path() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 100, 1000, false);
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            let clock = clock::create_for_testing(scenario.ctx());
+            spending_policy::check_and_update(
+                &mut policy, 40, RECIPIENT, &clock, scenario.ctx(),
+            );
+            clock::destroy_for_testing(clock);
+            assert!(spending_policy::window_spent(&policy) == 40, 100);
+            assert!(spending_policy::total_spent(&policy) == 40, 101);
+            test_scenario::return_shared(policy);
+        };
+        scenario.end();
+    }
+
+    /// A non-agent cannot spend under the policy.
+    #[test]
+    #[expected_failure(abort_code = 1, location = agent_firewall::spending_policy)]
+    fun only_agent_can_spend() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 100, 1000, false);
+        scenario.next_tx(OTHER);
+        {
+            let mut policy = take_policy(&scenario);
+            let clock = clock::create_for_testing(scenario.ctx());
+            spending_policy::check_and_update(
+                &mut policy, 10, RECIPIENT, &clock, scenario.ctx(),
+            );
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(policy);
+        };
+        scenario.end();
+    }
+
+    #[test]
+    #[expected_failure(abort_code = 2, location = agent_firewall::spending_policy)]
+    fun per_tx_limit_enforced() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 100, 1000, false);
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            let clock = clock::create_for_testing(scenario.ctx());
+            spending_policy::check_and_update(
+                &mut policy, 150, RECIPIENT, &clock, scenario.ctx(),
+            );
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(policy);
+        };
+        scenario.end();
+    }
+
+    #[test]
+    #[expected_failure(abort_code = 3, location = agent_firewall::spending_policy)]
+    fun daily_limit_enforced() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 100, 120, false);
+        {
+            let mut clock = clock::create_for_testing(scenario.ctx());
+            scenario.next_tx(AGENT);
+            {
+                let mut policy = take_policy(&scenario);
+                spending_policy::check_and_update(
+                    &mut policy, 80, RECIPIENT, &clock, scenario.ctx(),
+                );
+                test_scenario::return_shared(policy);
+            };
+            scenario.next_tx(AGENT);
+            {
+                let mut policy = take_policy(&scenario);
+                // 80 + 50 > 120 => abort.
+                spending_policy::check_and_update(
+                    &mut policy, 50, RECIPIENT, &clock, scenario.ctx(),
+                );
+                test_scenario::return_shared(policy);
+            };
+            clock::destroy_for_testing(clock);
+        };
+        scenario.end();
+    }
+
+    #[test]
+    #[expected_failure(abort_code = 7, location = agent_firewall::spending_policy)]
+    fun zero_amount_aborts() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 100, 1000, false);
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            let clock = clock::create_for_testing(scenario.ctx());
+            spending_policy::check_and_update(
+                &mut policy, 0, RECIPIENT, &clock, scenario.ctx(),
+            );
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(policy);
+        };
+        scenario.end();
+    }
+
+    // ===== Allowlist =====
+
+    #[test]
+    #[expected_failure(abort_code = 4, location = agent_firewall::spending_policy)]
+    fun whitelist_enforced() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 100, 1000, true);
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            let clock = clock::create_for_testing(scenario.ctx());
+            spending_policy::check_and_update(
+                &mut policy, 10, RECIPIENT, &clock, scenario.ctx(),
+            );
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(policy);
+        };
+        scenario.end();
+    }
+
+    /// A required allowlist that is empty denies everyone: default is deny.
+    #[test]
+    #[expected_failure(abort_code = 4, location = agent_firewall::spending_policy)]
+    fun empty_allowlist_denies_every_recipient() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 100, 1000, true);
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            let clock = clock::create_for_testing(scenario.ctx());
+            spending_policy::check_and_update(
+                &mut policy, 10, FOREIGN, &clock, scenario.ctx(),
+            );
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(policy);
+        };
+        scenario.end();
+    }
+
+    /// Admin whitelists a recipient and the spend then passes; duplicates are
+    /// ignored rather than appended.
+    #[test]
+    fun whitelist_allows_after_add_and_dedups() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 100, 1000, true);
+        {
+            let admin = take_admin(&mut scenario);
+            let mut policy = take_policy(&scenario);
+            spending_policy::add_recipient<SUI>(&admin, &mut policy, RECIPIENT);
+            spending_policy::add_recipient<SUI>(&admin, &mut policy, RECIPIENT);
+            assert!(spending_policy::whitelist(&policy).length() == 1, 200);
+            assert!(spending_policy::whitelist_contains(&policy, &RECIPIENT), 201);
+            test_scenario::return_shared(policy);
+            scenario.return_to_sender(admin);
+        };
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            let clock = clock::create_for_testing(scenario.ctx());
+            spending_policy::check_and_update(
+                &mut policy, 25, RECIPIENT, &clock, scenario.ctx(),
+            );
+            clock::destroy_for_testing(clock);
+            assert!(spending_policy::window_spent(&policy) == 25, 202);
+            test_scenario::return_shared(policy);
+        };
+        scenario.end();
+    }
+
+    // ===== Daily window =====
+
+    /// The window does not reset one millisecond before 24h.
+    #[test]
+    #[expected_failure(abort_code = 3, location = agent_firewall::spending_policy)]
+    fun window_does_not_reset_one_ms_before_day() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 1000, 1000, false);
+        {
+            let mut clock = clock::create_for_testing(scenario.ctx());
+            scenario.next_tx(AGENT);
+            {
+                let mut policy = take_policy(&scenario);
+                spending_policy::check_and_update(
+                    &mut policy, 1000, RECIPIENT, &clock, scenario.ctx(),
+                );
+                test_scenario::return_shared(policy);
+            };
+            clock::set_for_testing(&mut clock, MS_PER_DAY - 1);
+            scenario.next_tx(AGENT);
+            {
+                let mut policy = take_policy(&scenario);
+                // One unit over budget while the window is still the old one.
+                spending_policy::check_and_update(
+                    &mut policy, 1, RECIPIENT, &clock, scenario.ctx(),
+                );
+                test_scenario::return_shared(policy);
+            };
+            clock::destroy_for_testing(clock);
+        };
+        scenario.end();
+    }
+
+    // ===== Kill switch: revoke =====
+
+    #[test]
+    fun revoke_blocks_everything() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 100, 1000, false);
+        {
+            let admin = take_admin(&mut scenario);
+            let mut policy = take_policy(&scenario);
+            spending_policy::revoke<SUI>(&admin, &mut policy);
+            assert!(spending_policy::max_per_tx(&policy) == 0, 300);
+            assert!(spending_policy::max_daily(&policy) == 0, 301);
+            assert!(spending_policy::is_revoked(&policy), 302);
+            test_scenario::return_shared(policy);
+            scenario.return_to_sender(admin);
+        };
+        scenario.end();
+    }
+
+    /// PATCHED: revoke used to only zero the limits, so a later `set_limits`
+    /// could resurrect a "killed" policy. The latch makes it terminal.
+    #[test]
+    #[expected_failure(abort_code = 6, location = agent_firewall::spending_policy)]
+    fun revoke_is_irreversible() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 100, 1000, false);
+        {
+            let admin = take_admin(&mut scenario);
+            let mut policy = take_policy(&scenario);
+            spending_policy::revoke<SUI>(&admin, &mut policy);
+            spending_policy::set_limits<SUI>(&admin, &mut policy, 500, 5000);
+            test_scenario::return_shared(policy);
+            scenario.return_to_sender(admin);
+        };
+        scenario.end();
+    }
+
+    // ===== Pause =====
+
+    #[test]
+    #[expected_failure(abort_code = 5, location = agent_firewall::spending_policy)]
+    fun pause_blocks_spending() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 100, 1000, false);
+        {
+            let admin = take_admin(&mut scenario);
+            let mut policy = take_policy(&scenario);
+            spending_policy::pause_policy<SUI>(&admin, &mut policy);
+            assert!(spending_policy::is_paused(&policy), 400);
+            test_scenario::return_shared(policy);
+            scenario.return_to_sender(admin);
+        };
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            let clock = clock::create_for_testing(scenario.ctx());
+            spending_policy::check_and_update(
+                &mut policy, 10, RECIPIENT, &clock, scenario.ctx(),
+            );
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(policy);
+        };
+        scenario.end();
+    }
+
+    /// Pause -> unpause restores spending without touching the limits.
+    #[test]
+    fun pause_unpause_roundtrip() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 100, 1000, false);
+        {
+            let admin = take_admin(&mut scenario);
+            let mut policy = take_policy(&scenario);
+            spending_policy::pause_policy<SUI>(&admin, &mut policy);
+            spending_policy::unpause_policy<SUI>(&admin, &mut policy);
+            assert!(!spending_policy::is_paused(&policy), 401);
+            assert!(spending_policy::max_per_tx(&policy) == 100, 402);
+            test_scenario::return_shared(policy);
+            scenario.return_to_sender(admin);
+        };
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            let clock = clock::create_for_testing(scenario.ctx());
+            spending_policy::check_and_update(
+                &mut policy, 40, RECIPIENT, &clock, scenario.ctx(),
+            );
+            clock::destroy_for_testing(clock);
+            assert!(spending_policy::window_spent(&policy) == 40, 403);
+            test_scenario::return_shared(policy);
+        };
+        scenario.end();
+    }
+
+    /// The owner path is authenticated against `policy.owner`, not the cap.
+    #[test]
+    fun owner_can_pause_and_unpause() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 100, 1000, false);
+        {
+            let mut policy = take_policy(&scenario);
+            // ADMIN called create_policy, so ADMIN is the recorded owner.
+            spending_policy::pause_policy_as_owner<SUI>(&mut policy, scenario.ctx());
+            assert!(spending_policy::is_paused(&policy), 410);
+            spending_policy::unpause_policy_as_owner<SUI>(&mut policy, scenario.ctx());
+            assert!(!spending_policy::is_paused(&policy), 411);
+            test_scenario::return_shared(policy);
+        };
+        scenario.end();
+    }
+
+    #[test]
+    #[expected_failure(abort_code = 9, location = agent_firewall::spending_policy)]
+    fun stranger_cannot_pause_as_owner() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 100, 1000, false);
+        scenario.next_tx(OTHER);
+        {
+            let mut policy = take_policy(&scenario);
+            spending_policy::pause_policy_as_owner<SUI>(&mut policy, scenario.ctx());
+            test_scenario::return_shared(policy);
+        };
+        scenario.end();
+    }
+
+    #[test]
+    #[expected_failure(abort_code = 3, location = agent_firewall::spending_policy)]
+    fun set_limits_rejects_invalid() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 100, 1000, false);
+        {
+            let admin = take_admin(&mut scenario);
+            let mut policy = take_policy(&scenario);
+            spending_policy::set_limits<SUI>(&admin, &mut policy, 500, 100);
+            test_scenario::return_shared(policy);
+            scenario.return_to_sender(admin);
+        };
+        scenario.end();
+    }
+
+    // ===== Settlement path 2: approval proofs =====
+
+    /// A bound, active policy issues a proof that records the authorized amount.
+    #[test]
+    fun generate_proof_happy_path() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        let _agent_id = setup_bound(&mut scenario, 100, 1000);
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            let identity: AgentIdentity = scenario.take_shared();
+            let clock = clock::create_for_testing(scenario.ctx());
+            let proof = spending_policy::generate_approval_proof<SUI>(
+                &mut policy, &identity, 40, RECIPIENT, 60_000, &clock, scenario.ctx(),
+            );
+            assert!(spending_policy::proof_amount(&proof) == 40, 500);
+            assert!(spending_policy::proof_recipient(&proof) == RECIPIENT, 501);
+            assert!(spending_policy::proof_is_valid(&proof, &clock), 502);
+            // The budget is debited at issuance, so an unused proof cannot double-spend.
+            assert!(spending_policy::window_spent(&policy) == 40, 503);
+            assert!(spending_policy::nonce(&policy) == 1, 504);
+            spending_policy::consume_approval_proof(proof, &clock);
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(identity);
+            test_scenario::return_shared(policy);
+        };
+        scenario.end();
+    }
+
+    /// Unbound policy: fail closed, no proof.
+    #[test]
+    #[expected_failure(abort_code = 13, location = agent_firewall::spending_policy)]
+    fun proof_requires_bound_identity() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 100, 1000, false);
+        agent_identity::share_registry_for_testing(scenario.ctx());
+        // A shared object is reachable only from the next transaction.
+        scenario.next_tx(ADMIN);
+        let mut registry: AgentRegistry = scenario.take_shared();
+        let clock = clock::create_for_testing(scenario.ctx());
+        let _id = agent_identity::register_agent(
+            &mut registry, AGENT, string::utf8(b"ipfs://m"), &clock, scenario.ctx(),
         );
-        assert!(spending_policy::daily_spent_usdc(&policy) == 1_000, 1);
-        ts::return_to_sender(&scenario, policy);
-    };
+        test_scenario::return_shared(registry);
+        clock::destroy_for_testing(clock);
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            let identity: AgentIdentity = scenario.take_shared();
+            let clock = clock::create_for_testing(scenario.ctx());
+            let proof = spending_policy::generate_approval_proof<SUI>(
+                &mut policy, &identity, 10, RECIPIENT, 1_000, &clock, scenario.ctx(),
+            );
+            spending_policy::consume_approval_proof(proof, &clock);
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(identity);
+            test_scenario::return_shared(policy);
+        };
+        scenario.end();
+    }
 
-    scenario.next_tx(OWNER);
-    let mut policy = take_policy(&scenario);
-    spending_policy::evaluate_transfer(
-        &mut policy, agent_id, RECIPIENT, 600, &clock, scenario.ctx()
-    );
+    /// THE KILL SWITCH: revoking the identity stops proof generation on-chain,
+    /// even though the policy itself was never paused or revoked.
+    #[test]
+    #[expected_failure(abort_code = 2, location = agent_firewall::agent_identity)]
+    fun proof_blocked_after_identity_revoke() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        let _agent_id = setup_bound(&mut scenario, 100, 1000);
+        {
+            let admin = take_identity_admin(&mut scenario);
+            let mut identity: AgentIdentity = scenario.take_shared();
+            let clock = clock::create_for_testing(scenario.ctx());
+            agent_identity::revoke_agent(&admin, &mut identity, &clock);
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(identity);
+            // Minted, never taken from the sender: transfer it back directly.
+            sui::transfer::public_transfer(admin, ADMIN);
+        };
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            let identity: AgentIdentity = scenario.take_shared();
+            let clock = clock::create_for_testing(scenario.ctx());
+            let proof = spending_policy::generate_approval_proof<SUI>(
+                &mut policy, &identity, 10, RECIPIENT, 1_000, &clock, scenario.ctx(),
+            );
+            spending_policy::consume_approval_proof(proof, &clock);
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(identity);
+            test_scenario::return_shared(policy);
+        };
+        scenario.end();
+    }
 
-    cleanup(scenario, policy, clock);
-}
+    /// An expired proof cannot be settled.
+    #[test]
+    #[expected_failure(abort_code = 10, location = agent_firewall::spending_policy)]
+    fun expired_proof_cannot_be_consumed() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        let _agent_id = setup_bound(&mut scenario, 100, 1000);
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            let identity: AgentIdentity = scenario.take_shared();
+            let mut clock = clock::create_for_testing(scenario.ctx());
+            let proof = spending_policy::generate_approval_proof<SUI>(
+                &mut policy, &identity, 10, RECIPIENT, 1_000, &clock, scenario.ctx(),
+            );
+            clock::set_for_testing(&mut clock, 2_000);
+            spending_policy::consume_approval_proof(proof, &clock);
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(identity);
+            test_scenario::return_shared(policy);
+        };
+        scenario.end();
+    }
 
-#[test]
-fun daily_window_resets_after_24h() {
-    let (mut scenario, mut clock, agent_id) = setup(1_000, 1_000);
-    let day_ms = 86_400_000;
+    /// A paused policy issues no proof.
+    #[test]
+    #[expected_failure(abort_code = 5, location = agent_firewall::spending_policy)]
+    fun paused_policy_issues_no_proof() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        let _agent_id = setup_bound(&mut scenario, 100, 1000);
+        {
+            let admin = take_admin(&mut scenario);
+            let mut policy = take_policy(&scenario);
+            spending_policy::pause_policy<SUI>(&admin, &mut policy);
+            test_scenario::return_shared(policy);
+            scenario.return_to_sender(admin);
+        };
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            let identity: AgentIdentity = scenario.take_shared();
+            let clock = clock::create_for_testing(scenario.ctx());
+            let proof = spending_policy::generate_approval_proof<SUI>(
+                &mut policy, &identity, 10, RECIPIENT, 1_000, &clock, scenario.ctx(),
+            );
+            spending_policy::consume_approval_proof(proof, &clock);
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(identity);
+            test_scenario::return_shared(policy);
+        };
+        scenario.end();
+    }
 
-    scenario.next_tx(OWNER);
-    {
-        let mut policy = take_policy(&scenario);
-        spending_policy::evaluate_transfer(
-            &mut policy, agent_id, RECIPIENT, 1_000, &clock, scenario.ctx()
-        );
-        assert!(spending_policy::daily_spent_usdc(&policy) == 1_000, 1);
-        ts::return_to_sender(&scenario, policy);
-    };
-
-    clock::set_for_testing(&mut clock, day_ms);
-
-    scenario.next_tx(OWNER);
-    {
-        let mut policy = take_policy(&scenario);
-        spending_policy::evaluate_transfer(
-            &mut policy, agent_id, RECIPIENT, 1_000, &clock, scenario.ctx()
-        );
-        // Budget was reset, so the full amount fits again.
-        assert!(spending_policy::daily_spent_usdc(&policy) == 1_000, 2);
-        assert!(spending_policy::last_reset_timestamp(&policy) == day_ms, 3);
-        ts::return_to_sender(&scenario, policy);
-    };
-
-    clock::destroy_for_testing(clock);
-    scenario.end();
-}
-
-// ===== Authorization / validation failures =====
-
-#[test]
-#[expected_failure(abort_code = 4, location = truslay_contracts::spending_policy)]
-fun recipient_not_whitelisted_aborts() {
-    // Wallet-to-wallet redirect attempt: the recipient is not in the allowlist.
-    let (mut scenario, clock, agent_id) = setup(1_000, 5_000);
-
-    scenario.next_tx(OWNER);
-    let mut policy = take_policy(&scenario);
-    spending_policy::evaluate_transfer(
-        &mut policy, agent_id, FOREIGN_RECIPIENT, 100, &clock, scenario.ctx()
-    );
-
-    cleanup(scenario, policy, clock);
-}
-
-#[test]
-#[expected_failure(abort_code = 6, location = truslay_contracts::spending_policy)]
-fun empty_recipient_aborts() {
-    let (mut scenario, clock, agent_id) = setup(1_000, 5_000);
-
-    scenario.next_tx(OWNER);
-    let mut policy = take_policy(&scenario);
-    spending_policy::evaluate_transfer(
-        &mut policy, agent_id, vector[], 100, &clock, scenario.ctx()
-    );
-
-    cleanup(scenario, policy, clock);
-}
-
-#[test]
-#[expected_failure(abort_code = 5, location = truslay_contracts::spending_policy)]
-fun zero_amount_aborts() {
-    let (mut scenario, clock, agent_id) = setup(1_000, 5_000);
-
-    scenario.next_tx(OWNER);
-    let mut policy = take_policy(&scenario);
-    spending_policy::evaluate_transfer(
-        &mut policy, agent_id, RECIPIENT, 0, &clock, scenario.ctx()
-    );
-
-    cleanup(scenario, policy, clock);
-}
-
-#[test]
-#[expected_failure(abort_code = 1, location = truslay_contracts::spending_policy)]
-fun agent_id_mismatch_aborts() {
-    // A policy of one agent must not authorize another agent's transfers.
-    let (mut scenario, clock, _agent_id) = setup(1_000, 5_000);
-    let foreign_agent_id = object::id_from_address(@0xDEAD);
-
-    scenario.next_tx(OWNER);
-    let mut policy = take_policy(&scenario);
-    spending_policy::evaluate_transfer(
-        &mut policy, foreign_agent_id, RECIPIENT, 100, &clock, scenario.ctx()
-    );
-
-    cleanup(scenario, policy, clock);
-}
-
-#[test]
-#[expected_failure(abort_code = 0, location = truslay_contracts::spending_policy)]
-fun add_recipient_by_non_owner_aborts() {
-    let (mut scenario, clock, _agent_id) = setup(1_000, 5_000);
-    let attacker = @0xBAD;
-
-    scenario.next_tx(OWNER);
-    let mut policy = take_policy(&scenario);
-    // Taken while `OWNER` is the sender, then evaluated under `attacker`'s transaction.
-    scenario.next_tx(attacker);
-    spending_policy::add_recipient(&mut policy, b"attacker-wallet", scenario.ctx());
-
-    ts::return_to_sender(&scenario, policy);
-    clock::destroy_for_testing(clock);
-    scenario.end();
-}
-
-// ===== Arithmetic / overflow =====
-
-#[test]
-#[expected_failure(arithmetic_error, location = truslay_contracts::spending_policy)]
-fun arithmetic_overflow_aborts() {
-    // Both limits are u64::MAX so the per-tx and daily checks pass on the first transfer.
-    // The second transfer makes `daily_spent_usdc + amount` overflow: the Move `+` aborts
-    // with the VM arithmetic error before the explicit E_ARITHMETIC_OVERFLOW guard is
-    // reached (that guard is dead code in this version).
-    let (mut scenario, clock, agent_id) = setup(MAX_U64, MAX_U64);
-
-    scenario.next_tx(OWNER);
-    {
-        let mut policy = take_policy(&scenario);
-        spending_policy::evaluate_transfer(
-            &mut policy, agent_id, RECIPIENT, MAX_U64, &clock, scenario.ctx()
-        );
-        assert!(spending_policy::daily_spent_usdc(&policy) == MAX_U64, 1);
-        ts::return_to_sender(&scenario, policy);
-    };
-
-    scenario.next_tx(OWNER);
-    let mut policy = take_policy(&scenario);
-    spending_policy::evaluate_transfer(
-        &mut policy, agent_id, RECIPIENT, MAX_U64, &clock, scenario.ctx()
-    );
-
-    cleanup(scenario, policy, clock);
-}
-
-// ===== Documented known gap =====
-
-#[test]
-fun known_gap_revoked_agent_does_not_block_approval() {
-    // Documents current behaviour: `evaluate_transfer` does not receive the `Agent`, so a
-    // revoked agent still obtains policy approval. This test is expected to be inverted
-    // (changed to `expected_failure`) once the revocation check is enforced on this path.
-    let (mut scenario, clock, agent_id) = setup(1_000, 5_000);
-
-    scenario.next_tx(OWNER);
-    {
-        let mut agent = ts::take_from_sender<Agent>(&scenario);
-        agent_identity::revoke_agent(&mut agent, scenario.ctx());
-        assert!(!agent_identity::active(&agent), 1);
-        ts::return_to_sender(&scenario, agent);
-    };
-
-    scenario.next_tx(OWNER);
-    {
-        let mut policy = take_policy(&scenario);
-        spending_policy::evaluate_transfer(
-            &mut policy, agent_id, RECIPIENT, 100, &clock, scenario.ctx()
-        );
-        assert!(spending_policy::daily_spent_usdc(&policy) == 100, 2);
-        ts::return_to_sender(&scenario, policy);
-    };
-
-    clock::destroy_for_testing(clock);
-    scenario.end();
+    /// The identity-aware atomic gate enforces the kill switch too.
+    #[test]
+    #[expected_failure(abort_code = 2, location = agent_firewall::agent_identity)]
+    fun check_with_identity_blocked_after_revoke() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        let _agent_id = setup_bound(&mut scenario, 100, 1000);
+        {
+            let admin = take_identity_admin(&mut scenario);
+            let mut identity: AgentIdentity = scenario.take_shared();
+            let clock = clock::create_for_testing(scenario.ctx());
+            agent_identity::revoke_agent(&admin, &mut identity, &clock);
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(identity);
+            // Minted, never taken from the sender: transfer it back directly.
+            sui::transfer::public_transfer(admin, ADMIN);
+        };
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            let identity: AgentIdentity = scenario.take_shared();
+            let clock = clock::create_for_testing(scenario.ctx());
+            spending_policy::check_and_update_with_identity<SUI>(
+                &mut policy, &identity, 10, RECIPIENT, &clock, scenario.ctx(),
+            );
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(identity);
+            test_scenario::return_shared(policy);
+        };
+        scenario.end();
+    }
 }

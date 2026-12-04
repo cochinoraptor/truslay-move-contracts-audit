@@ -1,211 +1,667 @@
-/// Truslay Spending Policy (Sui Move)
-/// On-chain spending controls for AI agent transactions (USDC-denominated limits).
-/// Enforces per-transaction limits, daily budgets, whitelist checks, and policy binding.
-module truslay_contracts::spending_policy {
-    use std::vector;
+/// spending_policy.move — On-chain spending control for a governed AI agent.
+///
+/// ARCHITECTURE (read this before reviewing the code):
+///
+/// This module NEVER moves funds. It moves AUTHORIZATION. Two settlement paths
+/// are supported, and both are enforced on-chain:
+///
+/// 1. `check_and_update` — the atomic gate used by the current firewall. It is
+///    called in the SAME PTB as the `Coin<USDC>` split and transfer, so an abort
+///    here reverts the payment too. The transaction digest is the proof.
+/// 2. `generate_approval_proof` — mints an `ApprovalProof` capability object that
+///    is only produced after every control passes. It is the artifact an
+///    off-chain settlement service (Circle, a treasury signer, a PSP) can require
+///    before it releases funds, and `consume_approval_proof` burns it for
+///    single use.
+///
+/// IMPORTANT, for auditors and integrators: Sui has no ERC-20 style allowance
+/// and Circle's `usdc::USDC` on Sui exposes no "approve" entry point. An
+/// `ApprovalProof` is therefore an on-chain attestation that a settlement
+/// service chooses to honor — it is NOT a signature Circle verifies, and it is
+/// not by itself a transfer restriction. The only on-chain guarantee that a
+/// payment cannot happen without authorization is path 1 (same-PTB abort).
+/// Never let a new integration treat a proof as authorization to skip the
+/// atomic gate.
+///
+/// Invariants:
+/// * All amounts are in micro-units (USDC has 6 decimals on Sui), type `u64`.
+/// * `max_per_tx <= max_daily` always holds; `set_limits` re-validates it.
+/// * `revoked` is a one-way latch. It is never cleared, and `set_limits` /
+///   `unpause_policy` refuse to run on a revoked policy, so a kill switch cannot
+///   be undone by reconfiguring limits.
+/// * `window_spent` never exceeds `max_daily`, so all budget math is
+///   subtraction-based and cannot overflow.
+/// * `clock` is the native Sui Clock, so the daily window cannot be manipulated
+///   by the transaction.
+module agent_firewall::spending_policy {
     use sui::clock::{Self, Clock};
     use sui::event;
-    use sui::object::{Self, UID, ID};
+    use sui::object::{Self, ID, UID};
     use sui::transfer;
     use sui::tx_context::{Self, TxContext};
+    use agent_firewall::agent_identity::{Self, AgentIdentity};
 
-    // ===== Constants =====
-    /// Milliseconds in one day (used for the daily budget reset window).
-    const MS_PER_DAY: u64 = 86_400_000;
+    /// Window length in ms (86_400_000) for the daily limit.
+    const DAY_MS: u64 = 86_400_000;
+    /// Hard cap on allowlist size, to bound the gas of every policy check.
+    const MAX_RECIPIENTS: u64 = 128;
 
-    // ===== Errors =====
-    /// Caller is not authorized to perform this action.
-    const E_UNAUTHORIZED: u64 = 0;
-    /// Policy is not associated with the expected agent.
-    const E_AGENT_MISMATCH: u64 = 1;
-    /// Transfer amount exceeds the per-transaction maximum.
-    const E_MAX_PER_TX_EXCEEDED: u64 = 2;
-    /// Transfer would exceed the remaining daily budget.
-    const E_DAILY_BUDGET_EXCEEDED: u64 = 3;
-    /// Recipient is not on the allowed whitelist.
-    const E_RECIPIENT_NOT_ALLOWED: u64 = 4;
-    /// Invalid amount (must be > 0).
-    const E_INVALID_AMOUNT: u64 = 5;
-    /// Invalid recipient representation (must not be empty).
-    const E_INVALID_RECIPIENT: u64 = 6;
-    /// Arithmetic overflow guard triggered.
-    const E_ARITHMETIC_OVERFLOW: u64 = 7;
+    // ---------- Errors ----------
+    /// Caller is not the policy's agent.
+    const ENotAgent: u64 = 1;
+    /// Amount exceeds `max_per_tx`, or limits are invalid.
+    const EExceedsPerTx: u64 = 2;
+    /// Amount would exceed the remaining daily budget, or limits are invalid.
+    const EExceedsDaily: u64 = 3;
+    /// Recipient is not on the allowlist while `whitelist_required` is set.
+    const ERecipientNotAllowed: u64 = 4;
+    /// Policy is paused (reversible).
+    const EPolicyPaused: u64 = 5;
+    /// Policy is revoked (irreversible).
+    const EPolicyRevoked: u64 = 6;
+    /// Zero amount requested.
+    const EInvalidAmount: u64 = 7;
+    /// Zero address supplied where a real address is required.
+    const EZeroAddress: u64 = 8;
+    /// Caller is not the policy owner.
+    const ENotOwner: u64 = 9;
+    /// Proof validity window has elapsed.
+    const EProofExpired: u64 = 10;
+    /// Policy is not bound to the supplied identity, or bound to a different one.
+    const EIdentityMismatch: u64 = 11;
+    /// Allowlist is at `MAX_RECIPIENTS`.
+    const ETooManyRecipients: u64 = 12;
+    /// Policy has no bound identity, so no proof may be issued.
+    const EIdentityNotBound: u64 = 13;
 
-    // ===== Types =====
-    /// Spending policy bound to an `agent_id`. Owned by the creator/admin.
-    /// Amounts are expressed in USDC base units as defined by the integrating system.
-    public struct SpendingPolicy has key, store {
+    /// Governance capability: minted in `init` to the publisher.
+    public struct AdminCap has key, store {
         id: UID,
-        agent_id: ID,
-        /// Admin/owner address authorized to manage the policy.
-        owner: address,
-        max_per_tx_usdc: u64,
-        daily_budget_usdc: u64,
-        daily_spent_usdc: u64,
-        /// Timestamp (ms) anchoring the current daily reset window.
-        last_reset_timestamp: u64,
-        /// Whitelist of allowed recipient identifiers (canonical encoding decided by the integrator).
-        /// An empty whitelist denies all recipients.
-        allowed_recipients: vector<vector<u8>>,
     }
 
-    // ===== Events =====
-    /// Emitted when a policy is created.
+    /// Spending policy of one agent. Shared and auditable by anyone; mutable only
+    /// through this module's functions.
+    public struct SpendingPolicy<phantom T> has key {
+        id: UID,
+        /// Governance address recorded at creation (the `create_policy` caller).
+        owner: address,
+        /// Sui address authorized to spend under this policy.
+        agent: address,
+        /// Identity bound to this policy by the admin, 0 until `bind_identity`.
+        agent_identity_id: u64,
+        /// True once `bind_identity` has run. Proofs require it (fail closed).
+        identity_bound: bool,
+        /// Maximum amount per transaction (micro-units of T).
+        max_per_tx: u64,
+        /// Maximum amount per 24h window (micro-units of T).
+        max_daily: u64,
+        /// Lifetime spend.
+        total_spent: u64,
+        /// Current window start (ms since epoch) and spend inside it.
+        window_start_ms: u64,
+        window_spent: u64,
+        /// On-chain allowlist.
+        allowed_recipients: vector<address>,
+        /// When true, a recipient outside the allowlist aborts.
+        whitelist_required: bool,
+        /// REVERSIBLE freeze (D14): while paused, no approval is issued.
+        paused: bool,
+        /// IRREVERSIBLE kill switch.
+        revoked: bool,
+        /// Monotonic counter; makes every issued proof unique.
+        nonce: u64,
+    }
+
+    /// Capability minted only after every policy control passes.
+    /// `key` without `drop`: it cannot be discarded silently, it must be consumed
+    /// or transferred, which keeps settlement auditable.
+    public struct ApprovalProof has key {
+        id: UID,
+        /// Policy object id this proof was issued under.
+        policy_id: ID,
+        /// Value of the policy's nonce when issued (uniqueness).
+        policy_nonce: u64,
+        /// Bound identity id.
+        agent_id: u64,
+        /// Agent that requested the proof.
+        agent: address,
+        /// Authorized amount (micro-units).
+        amount: u64,
+        /// Authorized recipient.
+        recipient: address,
+        /// Issue and expiry timestamps (ms since epoch).
+        issued_at_ms: u64,
+        expires_at_ms: u64,
+    }
+
+    // ---------- Events ----------
     public struct PolicyCreated has copy, drop {
         policy_id: ID,
-        agent_id: ID,
         owner: address,
-        max_per_tx_usdc: u64,
-        daily_budget_usdc: u64,
+        agent: address,
+        max_per_tx: u64,
+        max_daily: u64,
+        whitelist_required: bool,
     }
 
-    /// Emitted when a recipient is added to the whitelist.
     public struct RecipientAdded has copy, drop {
         policy_id: ID,
-        recipient: vector<u8>,
+        recipient: address,
+        allowlist_size: u64,
     }
 
-    /// Emitted when a transfer is approved by policy evaluation.
-    public struct TransferApproved has copy, drop {
+    public struct RecipientRemoved has copy, drop {
         policy_id: ID,
-        agent_id: ID,
-        recipient: vector<u8>,
-        amount_usdc: u64,
-        daily_spent_usdc: u64,
-        timestamp_ms: u64,
+        recipient: address,
+        allowlist_size: u64,
     }
 
-    // ===== Entry / Public Functions =====
+    public struct LimitsUpdated has copy, drop {
+        policy_id: ID,
+        max_per_tx: u64,
+        max_daily: u64,
+    }
 
-    /// Creates a spending policy for an agent.
-    /// @param agent_id The on-chain Agent object ID this policy governs.
-    /// @param max_per_tx_usdc Maximum allowed amount per transaction (USDC base units).
-    /// @param daily_budget_usdc Maximum allowed spend per 24h window (USDC base units).
-    /// @param clock Sui Clock for timestamp initialization.
-    /// @param ctx Transaction context.
-    public entry fun create_policy(
-        agent_id: ID,
-        max_per_tx_usdc: u64,
-        daily_budget_usdc: u64,
+    public struct PolicyRevoked has copy, drop {
+        policy_id: ID,
+        agent: address,
+    }
+
+    public struct PolicyPaused has copy, drop {
+        policy_id: ID,
+    }
+
+    public struct PolicyUnpaused has copy, drop {
+        policy_id: ID,
+    }
+
+    public struct IdentityBound has copy, drop {
+        policy_id: ID,
+        agent_id: u64,
+    }
+
+    /// Emitted on the atomic path: the gate passed and the budget was debited.
+    public struct SpendApproved has copy, drop {
+        policy_id: ID,
+        agent: address,
+        amount: u64,
+        recipient: address,
+        window_spent: u64,
+        nonce: u64,
+    }
+
+    /// Emitted when an approval proof capability is minted.
+    public struct ApprovalProofIssued has copy, drop {
+        policy_id: ID,
+        proof_id: ID,
+        agent_id: u64,
+        amount: u64,
+        recipient: address,
+        expires_at_ms: u64,
+        nonce: u64,
+    }
+
+    /// Emitted when a proof is burned at settlement.
+    public struct ApprovalProofConsumed has copy, drop {
+        policy_id: ID,
+        proof_id: ID,
+        amount: u64,
+        recipient: address,
+    }
+
+    /// Emitted when an expired proof is destroyed.
+    public struct ApprovalProofExpired has copy, drop {
+        policy_id: ID,
+        proof_id: ID,
+    }
+
+    /// Creates the governance cap and gives it to the publisher.
+    fun init(ctx: &mut TxContext) {
+        transfer::public_transfer(AdminCap { id: object::new(ctx) }, ctx.sender());
+    }
+
+    // ---------- Admin configuration ----------
+
+    /// Creates and shares a policy. Admin only. `owner` is recorded as the
+    /// caller, which enables the owner-gated pause paths below.
+    public fun create_policy<T>(
+        _admin: &AdminCap,
+        agent: address,
+        max_per_tx: u64,
+        max_daily: u64,
+        whitelist_required: bool,
         clock: &Clock,
-        ctx: &mut TxContext
+        ctx: &mut TxContext,
     ) {
-        let owner = tx_context::sender(ctx);
-        let now = clock::timestamp_ms(clock);
-        let policy = SpendingPolicy {
+        assert!(agent != @0x0, EZeroAddress);
+        assert!(max_per_tx > 0, EExceedsPerTx);
+        assert!(max_per_tx <= max_daily, EExceedsDaily);
+
+        let policy = SpendingPolicy<T> {
             id: object::new(ctx),
-            agent_id,
-            owner,
-            max_per_tx_usdc,
-            daily_budget_usdc,
-            daily_spent_usdc: 0,
-            last_reset_timestamp: now,
-            allowed_recipients: vector::empty<vector<u8>>(),
+            owner: ctx.sender(),
+            agent,
+            agent_identity_id: 0,
+            identity_bound: false,
+            max_per_tx,
+            max_daily,
+            total_spent: 0,
+            window_start_ms: clock.timestamp_ms(),
+            window_spent: 0,
+            allowed_recipients: vector[],
+            whitelist_required,
+            paused: false,
+            revoked: false,
+            nonce: 0,
         };
-        let policy_id = object::id(&policy);
         event::emit(PolicyCreated {
-            policy_id,
-            agent_id,
-            owner,
-            max_per_tx_usdc,
-            daily_budget_usdc,
+            policy_id: object::id(&policy),
+            owner: policy.owner,
+            agent,
+            max_per_tx,
+            max_daily,
+            whitelist_required,
         });
-        transfer::public_transfer(policy, owner);
+        transfer::share_object(policy);
     }
 
-    /// Adds a recipient to the policy whitelist.
-    /// @param policy Mutable policy reference.
-    /// @param recipient Recipient identifier bytes (canonical encoding decided by the integrator).
-    /// @param ctx Transaction context.
-    public entry fun add_recipient(
-        policy: &mut SpendingPolicy,
-        recipient: vector<u8>,
-        ctx: &TxContext
+    /// Binds a policy to an agent identity. Admin only, one identity per policy.
+    ///
+    /// This is what makes the identity kill switch meaningful: the policy stores
+    /// the identity's id, so an attacker cannot register a fresh active identity
+    /// for the same agent address and use it to bypass a revocation.
+    public fun bind_identity<T>(
+        _admin: &AdminCap,
+        policy: &mut SpendingPolicy<T>,
+        identity: &AgentIdentity,
+        ctx: &TxContext,
     ) {
-        assert!(tx_context::sender(ctx) == policy.owner, E_UNAUTHORIZED);
-        assert!(vector::length(&recipient) > 0, E_INVALID_RECIPIENT);
-        if (!contains_recipient(&policy.allowed_recipients, &recipient)) {
-            vector::push_back(&mut policy.allowed_recipients, recipient);
-            event::emit(RecipientAdded {
+        assert!(!policy.revoked, EPolicyRevoked);
+        assert!(identity.agent_of() == policy.agent, EIdentityMismatch);
+        // Aborts with agent_identity's EAgentRevoked: a revoked identity can
+        // never be bound, and therefore can never receive an approval.
+        agent_identity::assert_active(identity);
+
+        policy.agent_identity_id = agent_identity::agent_id(identity);
+        policy.identity_bound = true;
+
+        event::emit(IdentityBound {
+            policy_id: object::id(policy),
+            agent_id: policy.agent_identity_id,
+        });
+    }
+
+    /// Adds a recipient to the allowlist. Admin only. Duplicates are ignored so a
+    /// replayed configuration transaction cannot inflate the allowlist.
+    public fun add_recipient<T>(
+        _admin: &AdminCap,
+        policy: &mut SpendingPolicy<T>,
+        recipient: address,
+    ) {
+        assert!(!policy.revoked, EPolicyRevoked);
+        assert!(recipient != @0x0, EZeroAddress);
+        if (policy.allowed_recipients.contains(&recipient)) return;
+        assert!(
+            policy.allowed_recipients.length() < MAX_RECIPIENTS,
+            ETooManyRecipients,
+        );
+        policy.allowed_recipients.push_back(recipient);
+        event::emit(RecipientAdded {
+            policy_id: object::id(policy),
+            recipient,
+            allowlist_size: policy.allowed_recipients.length(),
+        });
+    }
+
+    /// Removes a recipient from the allowlist. Admin only. Order is not preserved.
+    public fun remove_recipient<T>(
+        _admin: &AdminCap,
+        policy: &mut SpendingPolicy<T>,
+        recipient: address,
+    ) {
+        assert!(!policy.revoked, EPolicyRevoked);
+        let (found, index) = policy.allowed_recipients.index_of(&recipient);
+        if (found) {
+            policy.allowed_recipients.swap_remove(index);
+            event::emit(RecipientRemoved {
                 policy_id: object::id(policy),
                 recipient,
+                allowlist_size: policy.allowed_recipients.length(),
             });
-        }
+        };
     }
 
-    /// Evaluates a proposed transfer against policy constraints.
-    /// Resets daily spent if >= 24h has elapsed since `last_reset_timestamp`.
-    /// Aborts on any violation; emits TransferApproved on success and updates daily spent.
-    /// @param policy Mutable policy reference.
-    /// @param agent_id Agent ID the transfer is executed for (must match policy).
-    /// @param recipient Recipient identifier bytes.
-    /// @param amount_usdc Transfer amount in USDC base units.
-    /// @param clock Sui Clock for time-based reset.
-    /// @param _ctx Transaction context (unused).
-    public entry fun evaluate_transfer(
-        policy: &mut SpendingPolicy,
-        agent_id: ID,
-        recipient: vector<u8>,
-        amount_usdc: u64,
-        clock: &Clock,
-        _ctx: &TxContext
+    /// Updates limits. Admin only. Re-validates the per_tx <= daily invariant and
+    /// refuses to run on a revoked policy (a kill switch must not be reversible
+    /// by resetting limits).
+    public fun set_limits<T>(
+        _admin: &AdminCap,
+        policy: &mut SpendingPolicy<T>,
+        max_per_tx: u64,
+        max_daily: u64,
     ) {
-        assert!(agent_id == policy.agent_id, E_AGENT_MISMATCH);
-        assert!(amount_usdc > 0, E_INVALID_AMOUNT);
-        assert!(vector::length(&recipient) > 0, E_INVALID_RECIPIENT);
-
-        let now = clock::timestamp_ms(clock);
-        reset_daily_if_needed(policy, now);
-
-        // Whitelist enforcement (fail-closed: empty whitelist denies all).
-        assert!(contains_recipient(&policy.allowed_recipients, &recipient), E_RECIPIENT_NOT_ALLOWED);
-        // Per-transaction limit.
-        assert!(amount_usdc <= policy.max_per_tx_usdc, E_MAX_PER_TX_EXCEEDED);
-        // Daily budget limit.
-        let new_spent = policy.daily_spent_usdc + amount_usdc;
-        assert!(new_spent >= policy.daily_spent_usdc, E_ARITHMETIC_OVERFLOW); // overflow guard
-        assert!(new_spent <= policy.daily_budget_usdc, E_DAILY_BUDGET_EXCEEDED);
-
-        policy.daily_spent_usdc = new_spent;
-
-        event::emit(TransferApproved {
+        assert!(!policy.revoked, EPolicyRevoked);
+        assert!(max_per_tx > 0, EExceedsPerTx);
+        assert!(max_per_tx <= max_daily, EExceedsDaily);
+        policy.max_per_tx = max_per_tx;
+        policy.max_daily = max_daily;
+        event::emit(LimitsUpdated {
             policy_id: object::id(policy),
-            agent_id,
-            recipient,
-            amount_usdc,
-            daily_spent_usdc: policy.daily_spent_usdc,
-            timestamp_ms: now,
+            max_per_tx,
+            max_daily,
         });
     }
 
-    // ===== Internal Helpers =====
-
-    /// Resets daily spending if the 24h window has elapsed.
-    fun reset_daily_if_needed(policy: &mut SpendingPolicy, now_ms: u64) {
-        if (now_ms >= policy.last_reset_timestamp + MS_PER_DAY) {
-            policy.daily_spent_usdc = 0;
-            policy.last_reset_timestamp = now_ms;
-        }
+    /// IRREVERSIBLE kill switch. Admin only. Zeroes the limits and latches
+    /// `revoked`, so no later transaction can restore spending.
+    public fun revoke<T>(_admin: &AdminCap, policy: &mut SpendingPolicy<T>) {
+        if (policy.revoked) return;
+        policy.revoked = true;
+        policy.max_daily = 0;
+        policy.max_per_tx = 0;
+        event::emit(PolicyRevoked {
+            policy_id: object::id(policy),
+            agent: policy.agent,
+        });
     }
 
-    /// Returns true if `recipient` is present in the whitelist.
-    fun contains_recipient(list: &vector<vector<u8>>, recipient: &vector<u8>): bool {
-        let len = vector::length(list);
-        let mut i = 0;
-        while (i < len) {
-            if (vector::borrow(list, i) == recipient) {
-                return true
-            };
-            i = i + 1;
+    /// Reversible freeze. Admin only. Limits are untouched, so resuming needs no
+    /// reconfiguration.
+    public fun pause_policy<T>(_admin: &AdminCap, policy: &mut SpendingPolicy<T>) {
+        pause_internal(policy);
+    }
+
+    /// Reversible freeze, callable by the policy owner recorded at creation.
+    /// AdminCap remains the canonical governor; this path exists so an owner
+    /// whose cap is held by a custody/multi-sig can still stop spending.
+    public fun pause_policy_as_owner<T>(
+        policy: &mut SpendingPolicy<T>,
+        ctx: &TxContext,
+    ) {
+        assert!(ctx.sender() == policy.owner, ENotOwner);
+        pause_internal(policy);
+    }
+
+    /// Resumes a paused policy. Admin only. Refuses on a revoked policy.
+    public fun unpause_policy<T>(_admin: &AdminCap, policy: &mut SpendingPolicy<T>) {
+        assert!(!policy.revoked, EPolicyRevoked);
+        policy.paused = false;
+        event::emit(PolicyUnpaused {
+            policy_id: object::id(policy),
+        });
+    }
+
+    /// Resumes a paused policy. Owner path, same restrictions as the admin path.
+    public fun unpause_policy_as_owner<T>(
+        policy: &mut SpendingPolicy<T>,
+        ctx: &TxContext,
+    ) {
+        assert!(ctx.sender() == policy.owner, ENotOwner);
+        assert!(!policy.revoked, EPolicyRevoked);
+        policy.paused = false;
+        event::emit(PolicyUnpaused {
+            policy_id: object::id(policy),
+        });
+    }
+
+    fun pause_internal<T>(policy: &mut SpendingPolicy<T>) {
+        assert!(!policy.revoked, EPolicyRevoked);
+        policy.paused = true;
+        event::emit(PolicyPaused {
+            policy_id: object::id(policy),
+        });
+    }
+
+    // ---------- Settlement path 1: atomic gate ----------
+
+    /// Validates the spend and debits the budget. MUST be called in the same PTB
+    /// as the transfer: if it aborts, the payment reverts with it.
+    ///
+    /// Signature is unchanged from the frozen client contract
+    /// (`firewall/src/sui/contracts.ts:123`), which is why this path checks the
+    /// policy's own controls only. Use `check_and_update_with_identity` when the
+    /// identity kill switch must also be enforced on-chain.
+    public fun check_and_update<T>(
+        policy: &mut SpendingPolicy<T>,
+        amount: u64,
+        recipient: address,
+        clock: &Clock,
+        ctx: &TxContext,
+    ) {
+        assert!(ctx.sender() == policy.agent, ENotAgent);
+        validate_and_debit(policy, amount, recipient, clock);
+    }
+
+    /// Identity-aware variant of `check_and_update`: the same controls plus the
+    /// identity kill switch and the policy/identity binding. Recommended entry
+    /// point for the Q1 2027 integration; requires no further `.move` change.
+    public fun check_and_update_with_identity<T>(
+        policy: &mut SpendingPolicy<T>,
+        identity: &AgentIdentity,
+        amount: u64,
+        recipient: address,
+        clock: &Clock,
+        ctx: &TxContext,
+    ) {
+        assert!(ctx.sender() == policy.agent, ENotAgent);
+        assert_identity_binding(policy, identity);
+        validate_and_debit(policy, amount, recipient, clock);
+    }
+
+    // ---------- Settlement path 2: approval proof capability ----------
+
+    /// Issues an `ApprovalProof` after every control passes: sender is the
+    /// policy's agent, policy not revoked/paused, identity bound and active,
+    /// amount within per-tx and daily limits, recipient allowlisted.
+    ///
+    /// The budget is debited at issuance, so an unused proof cannot be used to
+    /// double-spend the window. An expired proof does not refund the budget: the
+    /// policy fails closed instead of returning capacity.
+    ///
+    /// The caller owns the returned proof and must either transfer it to the
+    /// settlement service or burn it with `consume_approval_proof` in the same PTB.
+    public fun generate_approval_proof<T>(
+        policy: &mut SpendingPolicy<T>,
+        identity: &AgentIdentity,
+        amount: u64,
+        recipient: address,
+        validity_ms: u64,
+        clock: &Clock,
+        ctx: &mut TxContext,
+    ): ApprovalProof {
+        assert!(ctx.sender() == policy.agent, ENotAgent);
+        // KILL SWITCH: assert_active aborts with EAgentRevoked (2) in agent_identity.
+        assert_identity_binding(policy, identity);
+        validate_and_debit(policy, amount, recipient, clock);
+
+        let now = clock.timestamp_ms();
+        policy.nonce = policy.nonce + 1;
+
+        let proof = ApprovalProof {
+            id: object::new(ctx),
+            policy_id: object::id(policy),
+            policy_nonce: policy.nonce,
+            agent_id: policy.agent_identity_id,
+            agent: ctx.sender(),
+            amount,
+            recipient,
+            issued_at_ms: now,
+            expires_at_ms: now + validity_ms,
         };
-        false
+        event::emit(ApprovalProofIssued {
+            policy_id: object::id(policy),
+            proof_id: object::id(&proof),
+            agent_id: policy.agent_identity_id,
+            amount,
+            recipient,
+            expires_at_ms: proof.expires_at_ms,
+            nonce: policy.nonce,
+        });
+        proof
     }
 
-    // ===== Accessors (read-only) =====
-    public fun agent_id(policy: &SpendingPolicy): ID { policy.agent_id }
-    public fun owner(policy: &SpendingPolicy): address { policy.owner }
-    public fun max_per_tx_usdc(policy: &SpendingPolicy): u64 { policy.max_per_tx_usdc }
-    public fun daily_budget_usdc(policy: &SpendingPolicy): u64 { policy.daily_budget_usdc }
-    public fun daily_spent_usdc(policy: &SpendingPolicy): u64 { policy.daily_spent_usdc }
-    public fun last_reset_timestamp(policy: &SpendingPolicy): u64 { policy.last_reset_timestamp }
+    /// Burns a proof at settlement. Single use is enforced by the type system:
+    /// the object is destroyed, so the same proof can never be presented twice.
+    public fun consume_approval_proof(proof: ApprovalProof, clock: &Clock) {
+        assert!(clock.timestamp_ms() <= proof.expires_at_ms, EProofExpired);
+        event::emit(ApprovalProofConsumed {
+            policy_id: proof.policy_id,
+            proof_id: object::id(&proof),
+            amount: proof.amount,
+            recipient: proof.recipient,
+        });
+        let ApprovalProof {
+            id,
+            policy_id: _,
+            policy_nonce: _,
+            agent_id: _,
+            agent: _,
+            amount: _,
+            recipient: _,
+            issued_at_ms: _,
+            expires_at_ms: _,
+        } = proof;
+        object::delete(id);
+    }
+
+    /// Destroys an expired proof so it cannot leak an object forever.
+    /// Refuses to destroy a proof that is still valid.
+    public fun expire_approval_proof(proof: ApprovalProof, clock: &Clock) {
+        assert!(clock.timestamp_ms() > proof.expires_at_ms, EProofExpired);
+        event::emit(ApprovalProofExpired {
+            policy_id: proof.policy_id,
+            proof_id: object::id(&proof),
+        });
+        let ApprovalProof {
+            id,
+            policy_id: _,
+            policy_nonce: _,
+            agent_id: _,
+            agent: _,
+            amount: _,
+            recipient: _,
+            issued_at_ms: _,
+            expires_at_ms: _,
+        } = proof;
+        object::delete(id);
+    }
+
+    // ---------- Internal validation ----------
+
+    /// Shared control flow for both settlement paths. Order matters: cheap state
+    /// asserts first, then budget, then allowlist.
+    fun validate_and_debit<T>(
+        policy: &mut SpendingPolicy<T>,
+        amount: u64,
+        recipient: address,
+        clock: &Clock,
+    ) {
+        assert!(!policy.revoked, EPolicyRevoked);
+        assert!(!policy.paused, EPolicyPaused);
+        assert!(amount > 0, EInvalidAmount);
+        assert!(recipient != @0x0, EZeroAddress);
+
+        // Roll the daily window before checking the budget.
+        let now = clock.timestamp_ms();
+        if (now >= policy.window_start_ms + DAY_MS) {
+            policy.window_start_ms = now;
+            policy.window_spent = 0;
+        };
+
+        assert!(amount <= policy.max_per_tx, EExceedsPerTx);
+        // Subtraction form: `window_spent <= max_daily` is an invariant, so this
+        // can never underflow and the old `window_spent + amount` overflow is gone.
+        assert!(policy.window_spent <= policy.max_daily, EExceedsDaily);
+        assert!(amount <= policy.max_daily - policy.window_spent, EExceedsDaily);
+
+        if (policy.whitelist_required) {
+            assert!(
+                policy.allowed_recipients.contains(&recipient),
+                ERecipientNotAllowed,
+            );
+        };
+
+        policy.window_spent = policy.window_spent + amount;
+        policy.total_spent = policy.total_spent + amount;
+
+        event::emit(SpendApproved {
+            policy_id: object::id(policy),
+            agent: policy.agent,
+            amount,
+            recipient,
+            window_spent: policy.window_spent,
+            nonce: policy.nonce,
+        });
+    }
+
+    /// Enforces the policy/identity binding and the identity kill switch.
+    fun assert_identity_binding<T>(policy: &SpendingPolicy<T>, identity: &AgentIdentity) {
+        assert!(policy.identity_bound, EIdentityNotBound);
+        assert!(
+            agent_identity::agent_id(identity) == policy.agent_identity_id,
+            EIdentityMismatch,
+        );
+        assert!(agent_identity::agent_of(identity) == policy.agent, EIdentityMismatch);
+        // Kill switch. Must stay last so a revoked agent always aborts here.
+        agent_identity::assert_active(identity);
+    }
+
+    // ---------- Views ----------
+
+    public fun max_per_tx<T>(policy: &SpendingPolicy<T>): u64 { policy.max_per_tx }
+    public fun max_daily<T>(policy: &SpendingPolicy<T>): u64 { policy.max_daily }
+    public fun window_spent<T>(policy: &SpendingPolicy<T>): u64 { policy.window_spent }
+    public fun total_spent<T>(policy: &SpendingPolicy<T>): u64 { policy.total_spent }
+    public fun agent_of<T>(policy: &SpendingPolicy<T>): address { policy.agent }
+    public fun owner_of<T>(policy: &SpendingPolicy<T>): address { policy.owner }
+    public fun is_paused<T>(policy: &SpendingPolicy<T>): bool { policy.paused }
+    public fun is_revoked<T>(policy: &SpendingPolicy<T>): bool { policy.revoked }
+    public fun identity_bound<T>(policy: &SpendingPolicy<T>): bool { policy.identity_bound }
+    public fun agent_identity_id<T>(policy: &SpendingPolicy<T>): u64 {
+        policy.agent_identity_id
+    }
+    public fun nonce<T>(policy: &SpendingPolicy<T>): u64 { policy.nonce }
+    public fun window_start_ms<T>(policy: &SpendingPolicy<T>): u64 { policy.window_start_ms }
+    public fun whitelist<T>(policy: &SpendingPolicy<T>): vector<address> {
+        policy.allowed_recipients
+    }
+    public fun whitelist_contains<T>(policy: &SpendingPolicy<T>, r: &address): bool {
+        policy.allowed_recipients.contains(r)
+    }
+
+    // Proof views.
+    public fun proof_amount(proof: &ApprovalProof): u64 { proof.amount }
+    public fun proof_recipient(proof: &ApprovalProof): address { proof.recipient }
+    public fun proof_agent_id(proof: &ApprovalProof): u64 { proof.agent_id }
+    public fun proof_policy_id(proof: &ApprovalProof): ID { proof.policy_id }
+    public fun proof_expires_at_ms(proof: &ApprovalProof): u64 { proof.expires_at_ms }
+    public fun proof_is_valid(proof: &ApprovalProof, clock: &Clock): bool {
+        clock.timestamp_ms() <= proof.expires_at_ms
+    }
+
+    // ---------- Test support ----------
+    // The test runner does not execute `init` (DECISIONS.md D9).
+    #[test_only]
+    public fun mint_admin_for_testing(ctx: &mut TxContext): AdminCap {
+        AdminCap { id: object::new(ctx) }
+    }
+
+    #[test_only]
+    public fun share_policy_for_testing<T>(
+        admin: &AdminCap,
+        agent: address,
+        max_per_tx: u64,
+        max_daily: u64,
+        whitelist_required: bool,
+        clock: &Clock,
+        ctx: &mut TxContext,
+    ) {
+        create_policy<T>(
+            admin, agent, max_per_tx, max_daily, whitelist_required, clock, ctx,
+        )
+    }
+
+    // ----------
+    // Tests: contracts/agent_firewall/tests/spending_policy_tests.move
+    // ----------
 }
