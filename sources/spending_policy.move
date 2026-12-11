@@ -645,10 +645,7 @@ module agent_firewall::spending_policy {
 
         // Roll the daily window before checking the budget.
         let now = clock.timestamp_ms();
-        if (now >= policy.window_start_ms + DAY_MS) {
-            policy.window_start_ms = now;
-            policy.window_spent = 0;
-        };
+        roll_window(policy, now);
 
         assert!(amount <= policy.max_per_tx, EExceedsPerTx);
         // Subtraction form: `window_spent <= max_daily` is an invariant, so this
