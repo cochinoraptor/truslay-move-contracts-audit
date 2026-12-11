@@ -45,9 +45,18 @@ commit of the branch.
 
 ## Final test result
 
-`sui move test` → `Test result: OK. Total tests: 42; passed: 42; failed: 0`
+`sui move test` → `Test result: OK. Total tests: 49; passed: 49; failed: 0`
 
 Regression tests: `owner_cannot_overwrite_admin_pause`, `owner_cannot_lift_admin_pause`
 (TRSLSCA-3), `proof_validity_above_cap_aborts`, `proof_validity_zero_aborts`
 (TRSLSCA-1), `transfer_approval_proof_moves_object` (TRSLSCA-2),
-`record_action_rejects_stranger`, `record_action_allows_agent` (TRSLSCA-5).
+`record_action_rejects_stranger`, `record_action_allows_agent` (TRSLSCA-5),
+`check_and_update_rejects_bound_policy` (TRSLSCA-4), `spend_overflow_aborts`
+(TRSLSCA-7), `window_boundary_does_not_double_budget`,
+`window_reopens_after_two_days` (TRSLSCA-8), `bind_identity_rejects_foreign_owner`,
+`bind_identity_rejects_second_identity` (TRSLSCA-9),
+`init_freezes_metadata_and_treasury` (TRSLSCA-10).
+
+Two `#[test_only]` helpers make the last findings reachable: `spending_policy::set_totals_for_testing`
+seeds the running totals for the overflow guard, and `mock_usdc::publish_for_testing`
+runs the same publish path as `init`, which the test runner never executes.

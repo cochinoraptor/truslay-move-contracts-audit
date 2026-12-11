@@ -741,4 +741,192 @@ module agent_firewall::spending_policy_tests {
         };
         scenario.end();
     }
+
+    // ===== Regression: TRSLSCA-4 bound policy on the plain gate =====
+
+    /// REGRESSION TRSLSCA-4: the plain gate fails closed once the policy is bound
+    /// to an identity, so the identity kill switch cannot be skipped.
+    #[test]
+    #[expected_failure(abort_code = 15, location = agent_firewall::spending_policy)]
+    fun check_and_update_rejects_bound_policy() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        let _agent_id = setup_bound(&mut scenario, 100, 1000);
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            let clock = clock::create_for_testing(scenario.ctx());
+            spending_policy::check_and_update(
+                &mut policy, 10, RECIPIENT, &clock, scenario.ctx(),
+            );
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(policy);
+        };
+        scenario.end();
+    }
+
+    // ===== Regression: TRSLSCA-7 overflow guard =====
+
+    /// REGRESSION TRSLSCA-7: a `total_spent` that cannot absorb the amount aborts
+    /// with `ESpendOverflow` instead of wrapping.
+    #[test]
+    #[expected_failure(abort_code = 16, location = agent_firewall::spending_policy)]
+    fun spend_overflow_aborts() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 100, 1000, false);
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            // 15 units of headroom left on the u64 lifetime total.
+            spending_policy::set_totals_for_testing<SUI>(
+                &mut policy, 0xFFFF_FFFF_FFFF_FFF0, 0,
+            );
+            let clock = clock::create_for_testing(scenario.ctx());
+            spending_policy::check_and_update(
+                &mut policy, 100, RECIPIENT, &clock, scenario.ctx(),
+            );
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(policy);
+        };
+        scenario.end();
+    }
+
+    // ===== Regression: TRSLSCA-8 window boundary =====
+
+    /// REGRESSION TRSLSCA-8: at the exact 24h boundary the previous spend still
+    /// counts, so the agent cannot spend `max_daily` again (the old 2x boundary).
+    #[test]
+    #[expected_failure(abort_code = 3, location = agent_firewall::spending_policy)]
+    fun window_boundary_does_not_double_budget() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 1000, 1000, false);
+        {
+            let mut clock = clock::create_for_testing(scenario.ctx());
+            scenario.next_tx(AGENT);
+            {
+                let mut policy = take_policy(&scenario);
+                spending_policy::check_and_update(
+                    &mut policy, 1000, RECIPIENT, &clock, scenario.ctx(),
+                );
+                test_scenario::return_shared(policy);
+            };
+            // Exactly one day later: the old window is over, but its spend is still
+            // inside the last 24h, so the carry must keep the budget closed.
+            clock::set_for_testing(&mut clock, MS_PER_DAY);
+            scenario.next_tx(AGENT);
+            {
+                let mut policy = take_policy(&scenario);
+                spending_policy::check_and_update(
+                    &mut policy, 1, RECIPIENT, &clock, scenario.ctx(),
+                );
+                test_scenario::return_shared(policy);
+            };
+            clock::destroy_for_testing(clock);
+        };
+        scenario.end();
+    }
+
+    /// The carry is not permanent: two days later the budget is usable again.
+    #[test]
+    fun window_reopens_after_two_days() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 1000, 1000, false);
+        {
+            let mut clock = clock::create_for_testing(scenario.ctx());
+            scenario.next_tx(AGENT);
+            {
+                let mut policy = take_policy(&scenario);
+                spending_policy::check_and_update(
+                    &mut policy, 1000, RECIPIENT, &clock, scenario.ctx(),
+                );
+                test_scenario::return_shared(policy);
+            };
+            clock::set_for_testing(&mut clock, 2 * MS_PER_DAY);
+            scenario.next_tx(AGENT);
+            {
+                let mut policy = take_policy(&scenario);
+                spending_policy::check_and_update(
+                    &mut policy, 400, RECIPIENT, &clock, scenario.ctx(),
+                );
+                assert!(spending_policy::window_spent(&policy) == 400, 620);
+                assert!(spending_policy::total_spent(&policy) == 1400, 621);
+                test_scenario::return_shared(policy);
+            };
+            clock::destroy_for_testing(clock);
+        };
+        scenario.end();
+    }
+
+    // ===== Regression: TRSLSCA-9 bind_identity =====
+
+    /// REGRESSION TRSLSCA-9: a policy owner cannot bind an identity that another
+    /// address owns.
+    #[test]
+    #[expected_failure(abort_code = 17, location = agent_firewall::spending_policy)]
+    fun bind_identity_rejects_foreign_owner() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 100, 1000, false);
+        agent_identity::share_registry_for_testing(scenario.ctx());
+        // Register from OTHER, so the identity owner is not the policy owner.
+        scenario.next_tx(OTHER);
+        let mut registry: AgentRegistry = scenario.take_shared();
+        let clock = clock::create_for_testing(scenario.ctx());
+        let _id = agent_identity::register_agent(
+            &mut registry, AGENT, string::utf8(b"ipfs://m"), &clock, scenario.ctx(),
+        );
+        clock::destroy_for_testing(clock);
+        test_scenario::return_shared(registry);
+        scenario.next_tx(ADMIN);
+        {
+            let admin = take_admin(&mut scenario);
+            let mut policy = take_policy(&scenario);
+            let identity: AgentIdentity = scenario.take_shared();
+            spending_policy::bind_identity<SUI>(
+                &admin, &mut policy, &identity, scenario.ctx(),
+            );
+            test_scenario::return_shared(identity);
+            test_scenario::return_shared(policy);
+            scenario.return_to_sender(admin);
+        };
+        scenario.end();
+    }
+
+    /// REGRESSION TRSLSCA-9: a bound policy refuses a second, different identity.
+    #[test]
+    #[expected_failure(abort_code = 18, location = agent_firewall::spending_policy)]
+    fun bind_identity_rejects_second_identity() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        let bound_id = setup_bound(&mut scenario, 100, 1000);
+        // Second identity for the same agent, owned by the same policy owner.
+        {
+            let mut registry: AgentRegistry = scenario.take_shared();
+            let clock = clock::create_for_testing(scenario.ctx());
+            let _id = agent_identity::register_agent(
+                &mut registry, AGENT, string::utf8(b"ipfs://m2"), &clock, scenario.ctx(),
+            );
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(registry);
+        };
+        scenario.next_tx(ADMIN);
+        {
+            let admin = take_admin(&mut scenario);
+            let mut policy = take_policy(&scenario);
+            // Two identities are shared now; pick the one that is not bound.
+            let first: AgentIdentity = scenario.take_shared();
+            let second: AgentIdentity = scenario.take_shared();
+            if (agent_identity::agent_id(&first) != bound_id) {
+                spending_policy::bind_identity<SUI>(
+                    &admin, &mut policy, &first, scenario.ctx(),
+                );
+            } else {
+                spending_policy::bind_identity<SUI>(
+                    &admin, &mut policy, &second, scenario.ctx(),
+                );
+            };
+            test_scenario::return_shared(first);
+            test_scenario::return_shared(second);
+            test_scenario::return_shared(policy);
+            scenario.return_to_sender(admin);
+        };
+        scenario.end();
+    }
 }

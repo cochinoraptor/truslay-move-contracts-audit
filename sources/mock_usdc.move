@@ -20,6 +20,12 @@ module agent_firewall::mock_usdc {
     /// mock. Si un entorno de demo necesita acuñar, debe crear su propia moneda
     /// de prueba y no reutilizar este módulo.
     fun init(witness: MOCK_USDC, ctx: &mut TxContext) {
+        publish(witness, ctx);
+    }
+
+    /// Creates the currency and freezes both handles (TRSLSCA-10). `init` and
+    /// the test path share this code so the test covers the real behaviour.
+    fun publish(witness: MOCK_USDC, ctx: &mut TxContext) {
         let (treasury, metadata) = coin::create_currency(
             witness, DECIMALS, b"mUSDC", b"Mock USDC (Testnet demo)",
             b"Stand-in del USDC real para el MVP del firewall. Solo Testnet.",
@@ -27,6 +33,13 @@ module agent_firewall::mock_usdc {
         );
         transfer::public_freeze_object(metadata);
         transfer::public_freeze_object(treasury);
+    }
+
+    /// The test runner never executes `init` (DECISIONS.md D9), so the test calls
+    /// the same publish path with the module's own witness.
+    #[test_only]
+    public fun publish_for_testing(ctx: &mut TxContext) {
+        publish(MOCK_USDC {}, ctx);
     }
 
     /// Acuña mock-USDC. Solo el dueño del TreasuryCap (admin). El `Coin`

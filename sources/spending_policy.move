@@ -743,6 +743,18 @@ module agent_firewall::spending_policy {
         AdminCap { id: object::new(ctx) }
     }
 
+    /// Seeds the two running totals. Production paths can only grow
+    /// `total_spent`, so they cannot reach the TRSLSCA-7 guard in a test.
+    #[test_only]
+    public fun set_totals_for_testing<T>(
+        policy: &mut SpendingPolicy<T>,
+        total_spent: u64,
+        window_spent: u64,
+    ) {
+        policy.total_spent = total_spent;
+        policy.window_spent = window_spent;
+    }
+
     #[test_only]
     public fun share_policy_for_testing<T>(
         admin: &AdminCap,
