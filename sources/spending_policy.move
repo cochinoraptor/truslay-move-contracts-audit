@@ -122,6 +122,9 @@ module agent_firewall::spending_policy {
         whitelist_required: bool,
         /// REVERSIBLE freeze (D14): while paused, no approval is issued.
         paused: bool,
+        /// True when the pause came from the admin cap, so the owner path cannot
+        /// lift it (TRSLSCA-3).
+        paused_by_admin: bool,
         /// IRREVERSIBLE kill switch.
         revoked: bool,
         /// Monotonic counter; makes every issued proof unique.
@@ -270,6 +273,7 @@ module agent_firewall::spending_policy {
             allowed_recipients: vector[],
             whitelist_required,
             paused: false,
+            paused_by_admin: false,
             revoked: false,
             nonce: 0,
         };
@@ -387,7 +391,7 @@ module agent_firewall::spending_policy {
     /// Reversible freeze. Admin only. Limits are untouched, so resuming needs no
     /// reconfiguration.
     public fun pause_policy<T>(_admin: &AdminCap, policy: &mut SpendingPolicy<T>) {
-        pause_internal(policy);
+        pause_internal(policy, true);
     }
 
     /// Reversible freeze, callable by the policy owner recorded at creation.
@@ -398,24 +402,28 @@ module agent_firewall::spending_policy {
         ctx: &TxContext,
     ) {
         assert!(ctx.sender() == policy.owner, ENotOwner);
-        pause_internal(policy);
+        pause_internal(policy, false);
     }
 
     /// Resumes a paused policy. Admin only. Refuses on a revoked policy.
     public fun unpause_policy<T>(_admin: &AdminCap, policy: &mut SpendingPolicy<T>) {
         assert!(!policy.revoked, EPolicyRevoked);
         policy.paused = false;
+        policy.paused_by_admin = false;
         event::emit(PolicyUnpaused {
             policy_id: object::id(policy),
         });
     }
 
-    /// Resumes a paused policy. Owner path, same restrictions as the admin path.
+    /// Resumes a paused policy. Owner path, with one extra restriction:
+    /// TRSLSCA-3: the owner cannot lift a pause that the admin set. Only the
+    /// admin cap can resume an admin pause.
     public fun unpause_policy_as_owner<T>(
         policy: &mut SpendingPolicy<T>,
         ctx: &TxContext,
     ) {
         assert!(ctx.sender() == policy.owner, ENotOwner);
+        assert!(!policy.paused_by_admin, EPausedByAdmin);
         assert!(!policy.revoked, EPolicyRevoked);
         policy.paused = false;
         event::emit(PolicyUnpaused {
@@ -423,9 +431,10 @@ module agent_firewall::spending_policy {
         });
     }
 
-    fun pause_internal<T>(policy: &mut SpendingPolicy<T>) {
+    fun pause_internal<T>(policy: &mut SpendingPolicy<T>, by_admin: bool) {
         assert!(!policy.revoked, EPolicyRevoked);
         policy.paused = true;
+        policy.paused_by_admin = by_admin;
         event::emit(PolicyPaused {
             policy_id: object::id(policy),
         });
