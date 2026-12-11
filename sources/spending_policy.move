@@ -663,6 +663,11 @@ module agent_firewall::spending_policy {
             );
         };
 
+        // TRSLSCA-7: explicit overflow guard before the lifetime sum grows.
+        assert!(
+            policy.total_spent <= 0xFFFF_FFFF_FFFF_FFFF - amount,
+            ESpendOverflow,
+        );
         policy.window_spent = policy.window_spent + amount;
         policy.total_spent = policy.total_spent + amount;
 
