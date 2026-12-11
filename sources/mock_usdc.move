@@ -14,14 +14,19 @@ module agent_firewall::mock_usdc {
 
     public struct MOCK_USDC has drop {}
 
+    /// TRSLSCA-10: el `CoinMetadata` y el `TreasuryCap` se congelan en vez de
+    /// transferirse. Nadie puede cambiar la metadata ni acuñar más `MOCK_USDC`
+    /// después de `init`, así que una clave no puede inflar el suministro del
+    /// mock. Si un entorno de demo necesita acuñar, debe crear su propia moneda
+    /// de prueba y no reutilizar este módulo.
     fun init(witness: MOCK_USDC, ctx: &mut TxContext) {
         let (treasury, metadata) = coin::create_currency(
             witness, DECIMALS, b"mUSDC", b"Mock USDC (Testnet demo)",
             b"Stand-in del USDC real para el MVP del firewall. Solo Testnet.",
             option::none(), ctx,
         );
-        transfer::public_transfer(metadata, ctx.sender());
-        transfer::public_transfer(treasury, ctx.sender());
+        transfer::public_freeze_object(metadata);
+        transfer::public_freeze_object(treasury);
     }
 
     /// Acuña mock-USDC. Solo el dueño del TreasuryCap (admin). El `Coin`
