@@ -300,6 +300,15 @@ module agent_firewall::spending_policy {
         ctx: &TxContext,
     ) {
         assert!(!policy.revoked, EPolicyRevoked);
+        assert!(
+            agent_identity::owner_of(identity) == policy.owner,
+            EIdentityOwnerMismatch,
+        );
+        assert!(
+            !policy.identity_bound
+                || policy.agent_identity_id == agent_identity::agent_id(identity),
+            EAlreadyBound,
+        );
         assert!(identity.agent_of() == policy.agent, EIdentityMismatch);
         // Aborts with agent_identity's EAgentRevoked: a revoked identity can
         // never be bound, and therefore can never receive an approval.
