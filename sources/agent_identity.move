@@ -39,8 +39,16 @@ module agent_firewall::agent_identity {
     const ENotOwner: u64 = 5;
     /// Registry counter would overflow (unreachable in practice, explicit guard).
     const ERegistryOverflow: u64 = 6;
+    /// Caller is neither the identity owner nor its operational agent.
+    const ENotAuthorized: u64 = 7;
 
     /// Governance capability: minted once, in `init`, to the publisher.
+    ///
+    /// TRSLSCA-6: `store` is kept because `init` must transfer the cap and the
+    /// test harness moves it between transactions. Transferability is therefore
+    /// a governance decision, not a code restriction: the cap lives on the
+    /// publisher (production: a multi-sig or a custody address), and every
+    /// privileged path requires this object, never a caller-supplied address.
     public struct AdminCap has key, store {
         id: UID,
     }
@@ -239,15 +247,23 @@ module agent_firewall::agent_identity {
     /// Records an on-chain action (a payment, an approval, ...).
     /// Deliberately does NOT take `&AdminCap`: the firewall records the agent's
     /// own actions, and the call is legitimate only while the agent is active.
-    /// Reputation is therefore self-reported and must not be treated as an
-    /// independently-verified score; `penalize` is the governor's correction.
+    ///
+    /// TRSLSCA-5: the sender must be the identity owner or its operational
+    /// agent. Before this check any address could inflate reputation, emit a
+    /// forged `AgentAction` and undo `penalize`. Reputation is still
+    /// self-reported, so treat it as a hint, never as a verified score.
     public fun record_action(
         identity: &mut AgentIdentity,
         kind: String,
         amount: u64,
         recipient: address,
         clock: &Clock,
+        ctx: &TxContext,
     ) {
+        assert!(
+            ctx.sender() == identity.owner || ctx.sender() == identity.agent,
+            ENotAuthorized,
+        );
         assert_active(identity);
         identity.reputation = identity.reputation + 1;
         event::emit(AgentAction {

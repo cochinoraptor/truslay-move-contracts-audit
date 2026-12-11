@@ -148,6 +148,7 @@ module agent_firewall::agent_identity_tests {
                 29_990_000,
                 RECIPIENT,
                 &clock,
+                scenario.ctx(),
             );
             clock::destroy_for_testing(clock);
             assert!(agent_identity::reputation(&identity) == 1, 130);
@@ -168,7 +169,12 @@ module agent_firewall::agent_identity_tests {
             let mut identity = take_identity(&scenario);
             let clock = clock::create_for_testing(scenario.ctx());
             agent_identity::record_action(
-                &mut identity, string::utf8(b"payment"), 1, RECIPIENT, &clock,
+                &mut identity,
+                string::utf8(b"payment"),
+                1,
+                RECIPIENT,
+                &clock,
+                scenario.ctx(),
             );
             agent_identity::penalize(&admin, &mut identity, 1, &clock);
             clock::destroy_for_testing(clock);
@@ -254,7 +260,12 @@ module agent_firewall::agent_identity_tests {
             let clock = clock::create_for_testing(scenario.ctx());
             agent_identity::revoke_agent(&admin, &mut identity, &clock);
             agent_identity::record_action(
-                &mut identity, string::utf8(b"payment"), 1, RECIPIENT, &clock,
+                &mut identity,
+                string::utf8(b"payment"),
+                1,
+                RECIPIENT,
+                &clock,
+                scenario.ctx(),
             );
             clock::destroy_for_testing(clock);
             test_scenario::return_shared(identity);
