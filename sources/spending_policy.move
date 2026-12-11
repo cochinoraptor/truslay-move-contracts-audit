@@ -411,6 +411,10 @@ module agent_firewall::spending_policy {
         ctx: &TxContext,
     ) {
         assert!(ctx.sender() == policy.owner, ENotOwner);
+        // TRSLSCA-3: re-pausing used to overwrite `paused_by_admin` with false,
+        // so the owner could clear an admin pause and then lift it. Fail closed:
+        // the owner may not touch a policy that the admin paused.
+        assert!(!policy.paused_by_admin, EPausedByAdmin);
         pause_internal(policy, false);
     }
 
