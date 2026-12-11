@@ -1,0 +1,48 @@
+# HackenProof Remediation — Preliminary Report 11.12.2026
+
+Branch: `remediation/hackenproof-2026`
+Base commit: `3088b55` (frozen state that was audited)
+Scope: Truslay Move contracts (`agent_firewall`)
+
+All 10 findings are addressed. The test suite has 35 tests, and all 35 pass on every
+commit of the branch.
+
+## Fixes
+
+| ID | Severity | Fix | Commit |
+| --- | --- | --- | --- |
+| TRSLSCA-1 | Medium | Proof lifetime is capped at `MAX_PROOF_VALIDITY_MS` (5 min). New `consume_approval_proof_checked` re-checks the policy and the identity kill switch at settlement. | `266c59e` |
+| TRSLSCA-2 | Low | `ApprovalProof` now has `store`, and `transfer_approval_proof` moves it out of the minting PTB to the settlement service. | `1591b5b` |
+| TRSLSCA-3 | Low | New `paused_by_admin` flag. `unpause_policy_as_owner` aborts with `EPausedByAdmin` when the admin set the pause. Only the admin cap clears it. | `bd0f52e` |
+| TRSLSCA-4 | Low | `check_and_update` fails closed (`EIdentityRequired`) once a policy is bound to an identity. Callers must use `check_and_update_with_identity`, which enforces the kill switch. | `35236d4` |
+| TRSLSCA-5 | None | `record_action` takes `&TxContext` and aborts with `ENotAuthorized` unless the sender is the identity owner or its agent. | `e5273a5` |
+| TRSLSCA-6 | None | Governance design documented on `AdminCap` and `governor`. `store` stays, because `init` must transfer the cap and the test harness moves it between transactions. The `governor` field is not an authorization source. | `d7592c1` |
+| TRSLSCA-7 | None | `validate_and_debit` checks `total_spent <= u64::MAX - amount` and aborts with `ESpendOverflow`. | `18a557c` |
+| TRSLSCA-8 | None | `roll_window` replaces the fixed 24h reset. Spend from the old window that still falls inside the last 24h is prorated into the new window, so the boundary can no longer double the daily budget. | `baa01d8` |
+| TRSLSCA-9 | None | `bind_identity` requires `identity.owner == policy.owner` (`EIdentityOwnerMismatch`) and refuses to bind a second, different identity (`EAlreadyBound`). | `94785ba` |
+| TRSLSCA-10 | None | `mock_usdc::init` freezes `CoinMetadata` and `TreasuryCap` instead of transferring them, so no key can mint more of the mock. | `3c67b1a` |
+
+## Behaviour changes for integrators
+
+- `agent_identity::record_action` has one new argument: `ctx: &TxContext`.
+- `spending_policy::check_and_update` reverts on a policy that is bound to an
+  identity. Use `check_and_update_with_identity` for those policies.
+- `generate_approval_proof` rejects `validity_ms` of 0 or above 300,000 ms.
+- `bind_identity` needs the identity owner to be the policy owner.
+- `mock_usdc` no longer mints after `init`; a demo that needs supply must use its
+  own test coin.
+
+## Residual notes
+
+- TRSLSCA-1 is reduced, not removed: a proof lives at most 5 minutes. Full
+  protection needs the settlement service to call `consume_approval_proof_checked`
+  (policy and identity supplied) instead of `consume_approval_proof`.
+- TRSLSCA-8 uses a prorated carry. The carry is conservative: it can deny a spend
+  near a boundary, but it never allows more than `max_daily` in 24h.
+- TRSLSCA-6 is a documentation fix. Restricting `AdminCap` transfer would break
+  `init` and the test harness; the design instead says the cap belongs on a
+  multi-sig or custody address in production.
+
+## Final test result
+
+`sui move test` → `Test result: OK. Total tests: 35; passed: 35; failed: 0`
