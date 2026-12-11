@@ -449,6 +449,10 @@ module agent_firewall::spending_policy {
     /// (`firewall/src/sui/contracts.ts:123`), which is why this path checks the
     /// policy's own controls only. Use `check_and_update_with_identity` when the
     /// identity kill switch must also be enforced on-chain.
+    ///
+    /// TRSLSCA-4: once a policy is bound to an identity, this gate would ignore
+    /// that identity's kill switch, so it now fails closed and points the caller
+    /// to `check_and_update_with_identity`.
     public fun check_and_update<T>(
         policy: &mut SpendingPolicy<T>,
         amount: u64,
@@ -457,6 +461,7 @@ module agent_firewall::spending_policy {
         ctx: &TxContext,
     ) {
         assert!(ctx.sender() == policy.agent, ENotAgent);
+        assert!(!policy.identity_bound, EIdentityRequired);
         validate_and_debit(policy, amount, recipient, clock);
     }
 
