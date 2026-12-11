@@ -45,6 +45,10 @@ module agent_firewall::spending_policy {
     const DAY_MS: u64 = 86_400_000;
     /// Hard cap on allowlist size, to bound the gas of every policy check.
     const MAX_RECIPIENTS: u64 = 128;
+    /// TRSLSCA-1: longest proof lifetime the caller may request (5 minutes).
+    /// The agent used to pick any `validity_ms`, so a proof could outlive the
+    /// policy's kill switch. A short TTL bounds that exposure.
+    const MAX_PROOF_VALIDITY_MS: u64 = 300_000;
 
     // ---------- Errors ----------
     /// Caller is not the policy's agent.
@@ -73,6 +77,18 @@ module agent_firewall::spending_policy {
     const ETooManyRecipients: u64 = 12;
     /// Policy has no bound identity, so no proof may be issued.
     const EIdentityNotBound: u64 = 13;
+    /// `validity_ms` is zero or above `MAX_PROOF_VALIDITY_MS`.
+    const EInvalidValidity: u64 = 14;
+    /// Policy is bound to an identity, so the identity-aware gate is required.
+    const EIdentityRequired: u64 = 15;
+    /// `total_spent` would overflow u64.
+    const ESpendOverflow: u64 = 16;
+    /// Identity owner differs from the policy owner.
+    const EIdentityOwnerMismatch: u64 = 17;
+    /// Policy is already bound to a different identity.
+    const EAlreadyBound: u64 = 18;
+    /// The pause was set by the admin, so only the admin may lift it.
+    const EPausedByAdmin: u64 = 19;
 
     /// Governance capability: minted in `init` to the publisher.
     public struct AdminCap has key, store {
@@ -470,6 +486,11 @@ module agent_firewall::spending_policy {
         ctx: &mut TxContext,
     ): ApprovalProof {
         assert!(ctx.sender() == policy.agent, ENotAgent);
+        // TRSLSCA-1: the caller may not pick an unbounded lifetime.
+        assert!(
+            validity_ms > 0 && validity_ms <= MAX_PROOF_VALIDITY_MS,
+            EInvalidValidity,
+        );
         // KILL SWITCH: assert_active aborts with EAgentRevoked (2) in agent_identity.
         assert_identity_binding(policy, identity);
         validate_and_debit(policy, amount, recipient, clock);
@@ -546,7 +567,51 @@ module agent_firewall::spending_policy {
         object::delete(id);
     }
 
+    /// Hands a proof to the settlement service. TRSLSCA-2: the proof is now
+    /// `store`, so it can leave the minting PTB through this explicit path
+    /// instead of being stuck in the transaction that created it.
+    public fun transfer_approval_proof(proof: ApprovalProof, to: address) {
+        transfer::transfer(proof, to);
+    }
+
+    /// Settlement with the kill switch enforced at hand-off: the policy must
+    /// still be live and the bound identity active. Use this when the prover and
+    /// the settler are different parties (TRSLSCA-1).
+    public fun consume_approval_proof_checked<T>(
+        policy: &SpendingPolicy<T>,
+        identity: &AgentIdentity,
+        proof: ApprovalProof,
+        clock: &Clock,
+    ) {
+        assert!(!policy.revoked, EPolicyRevoked);
+        assert!(!policy.paused, EPolicyPaused);
+        assert_identity_binding(policy, identity);
+        consume_approval_proof(proof, clock);
+    }
+
     // ---------- Internal validation ----------
+
+    /// TRSLSCA-8: rolling window. A fixed window let an agent spend
+    /// `max_daily` just before the boundary and again just after it (2x in
+    /// 24h). When a window ends, the spend that still falls inside the last
+    /// 24 hours is prorated into the new window, so the boundary no longer
+    /// doubles the budget. A window that ended more than a day ago carries
+    /// nothing.
+    fun roll_window<T>(policy: &mut SpendingPolicy<T>, now: u64) {
+        let start = policy.window_start_ms;
+        if (now < start + DAY_MS) return;
+        if (now >= start + 2 * DAY_MS) {
+            policy.window_start_ms = now;
+            policy.window_spent = 0;
+            return
+        };
+        // Time left in the old window that is still inside [now - 24h, now).
+        let overlap = DAY_MS - (now - (start + DAY_MS));
+        // Bounded by max_daily * DAY_MS; real daily caps stay far below u64 max.
+        let carry = (policy.window_spent * overlap) / DAY_MS;
+        policy.window_start_ms = start + DAY_MS;
+        policy.window_spent = carry;
+    }
 
     /// Shared control flow for both settlement paths. Order matters: cheap state
     /// asserts first, then budget, then allowlist.
