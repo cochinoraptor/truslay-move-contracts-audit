@@ -5,7 +5,9 @@ module agent_firewall::spending_policy_tests {
     use sui::sui::SUI;
     use sui::test_scenario::{Self, Scenario};
     use agent_firewall::agent_identity::{Self, AgentIdentity, AgentRegistry};
-    use agent_firewall::spending_policy::{Self, AdminCap, SpendingPolicy};
+    use agent_firewall::spending_policy::{
+        Self, AdminCap, ApprovalProof, SpendingPolicy,
+    };
 
     const ADMIN: address = @0xC0FFEE;
     const AGENT: address = @0xA11CE;
@@ -18,8 +20,10 @@ module agent_firewall::spending_policy_tests {
     // spending_policy: ENotAgent=1 EExceedsPerTx=2 EExceedsDaily=3
     //   ERecipientNotAllowed=4 EPolicyPaused=5 EPolicyRevoked=6 EInvalidAmount=7
     //   EZeroAddress=8 ENotOwner=9 EProofExpired=10 EIdentityMismatch=11
-    //   ETooManyRecipients=12 EIdentityNotBound=13
-    // agent_identity: EAgentRevoked=2
+    //   ETooManyRecipients=12 EIdentityNotBound=13 EInvalidValidity=14
+    //   EIdentityRequired=15 ESpendOverflow=16 EIdentityOwnerMismatch=17
+    //   EAlreadyBound=18 EPausedByAdmin=19
+    // agent_identity: EAgentRevoked=2 ENotAuthorized=7
 
     // ===== Helpers =====
 
@@ -613,6 +617,127 @@ module agent_firewall::spending_policy_tests {
             clock::destroy_for_testing(clock);
             test_scenario::return_shared(identity);
             test_scenario::return_shared(policy);
+        };
+        scenario.end();
+    }
+
+    // ===== Regression: TRSLSCA-3 admin pause =====
+
+    /// REGRESSION TRSLSCA-3: after an admin pause the owner cannot re-pause to
+    /// overwrite `paused_by_admin` with false, so the admin pause stays latched.
+    #[test]
+    #[expected_failure(abort_code = 19, location = agent_firewall::spending_policy)]
+    fun owner_cannot_overwrite_admin_pause() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 100, 1000, false);
+        {
+            let admin = take_admin(&mut scenario);
+            let mut policy = take_policy(&scenario);
+            spending_policy::pause_policy<SUI>(&admin, &mut policy);
+            assert!(spending_policy::is_paused(&policy), 600);
+            // ADMIN is also the recorded policy owner. This used to clear the flag.
+            spending_policy::pause_policy_as_owner<SUI>(&mut policy, scenario.ctx());
+            test_scenario::return_shared(policy);
+            scenario.return_to_sender(admin);
+        };
+        scenario.end();
+    }
+
+    /// REGRESSION TRSLSCA-3: the owner cannot lift an admin pause either.
+    #[test]
+    #[expected_failure(abort_code = 19, location = agent_firewall::spending_policy)]
+    fun owner_cannot_lift_admin_pause() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 100, 1000, false);
+        {
+            let admin = take_admin(&mut scenario);
+            let mut policy = take_policy(&scenario);
+            spending_policy::pause_policy<SUI>(&admin, &mut policy);
+            spending_policy::unpause_policy_as_owner<SUI>(&mut policy, scenario.ctx());
+            test_scenario::return_shared(policy);
+            scenario.return_to_sender(admin);
+        };
+        scenario.end();
+    }
+
+    // ===== Regression: TRSLSCA-1 validity cap =====
+
+    /// REGRESSION TRSLSCA-1: the agent cannot ask for a lifetime above 5 minutes.
+    #[test]
+    #[expected_failure(abort_code = 14, location = agent_firewall::spending_policy)]
+    fun proof_validity_above_cap_aborts() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        let _agent_id = setup_bound(&mut scenario, 100, 1000);
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            let identity: AgentIdentity = scenario.take_shared();
+            let clock = clock::create_for_testing(scenario.ctx());
+            // One millisecond over the 300,000 ms cap.
+            let proof = spending_policy::generate_approval_proof<SUI>(
+                &mut policy, &identity, 10, RECIPIENT, 300_001, &clock, scenario.ctx(),
+            );
+            spending_policy::consume_approval_proof(proof, &clock);
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(identity);
+            test_scenario::return_shared(policy);
+        };
+        scenario.end();
+    }
+
+    /// REGRESSION TRSLSCA-1: a zero lifetime is refused as well.
+    #[test]
+    #[expected_failure(abort_code = 14, location = agent_firewall::spending_policy)]
+    fun proof_validity_zero_aborts() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        let _agent_id = setup_bound(&mut scenario, 100, 1000);
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            let identity: AgentIdentity = scenario.take_shared();
+            let clock = clock::create_for_testing(scenario.ctx());
+            let proof = spending_policy::generate_approval_proof<SUI>(
+                &mut policy, &identity, 10, RECIPIENT, 0, &clock, scenario.ctx(),
+            );
+            spending_policy::consume_approval_proof(proof, &clock);
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(identity);
+            test_scenario::return_shared(policy);
+        };
+        scenario.end();
+    }
+
+    // ===== Regression: TRSLSCA-2 proof transfer =====
+
+    /// REGRESSION TRSLSCA-2: a proof leaves the minting transaction and the
+    /// receiving address can settle it in a later transaction.
+    #[test]
+    fun transfer_approval_proof_moves_object() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        let _agent_id = setup_bound(&mut scenario, 100, 1000);
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            let identity: AgentIdentity = scenario.take_shared();
+            let clock = clock::create_for_testing(scenario.ctx());
+            let proof = spending_policy::generate_approval_proof<SUI>(
+                &mut policy, &identity, 40, RECIPIENT, 60_000, &clock, scenario.ctx(),
+            );
+            spending_policy::transfer_approval_proof(proof, FOREIGN);
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(identity);
+            test_scenario::return_shared(policy);
+        };
+        scenario.next_tx(FOREIGN);
+        {
+            // Owned by FOREIGN now: the hand-off worked.
+            let proof: ApprovalProof = scenario.take_from_sender();
+            assert!(spending_policy::proof_amount(&proof) == 40, 610);
+            assert!(spending_policy::proof_recipient(&proof) == RECIPIENT, 611);
+            let clock = clock::create_for_testing(scenario.ctx());
+            assert!(spending_policy::proof_is_valid(&proof, &clock), 612);
+            spending_policy::consume_approval_proof(proof, &clock);
+            clock::destroy_for_testing(clock);
         };
         scenario.end();
     }

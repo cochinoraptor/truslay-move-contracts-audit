@@ -13,7 +13,7 @@ commit of the branch.
 | --- | --- | --- | --- |
 | TRSLSCA-1 | Medium | Proof lifetime is capped at `MAX_PROOF_VALIDITY_MS` (5 min). New `consume_approval_proof_checked` re-checks the policy and the identity kill switch at settlement. | `266c59e` |
 | TRSLSCA-2 | Low | `ApprovalProof` now has `store`, and `transfer_approval_proof` moves it out of the minting PTB to the settlement service. | `1591b5b` |
-| TRSLSCA-3 | Low | New `paused_by_admin` flag. `unpause_policy_as_owner` aborts with `EPausedByAdmin` when the admin set the pause. Only the admin cap clears it. | `bd0f52e` |
+| TRSLSCA-3 | Low | New `paused_by_admin` flag. `unpause_policy_as_owner` aborts with `EPausedByAdmin` when the admin set the pause. `pause_policy_as_owner` also aborts with `EPausedByAdmin`, because re-pausing used to overwrite the flag with `false` and let the owner lift an admin pause. Only the admin cap clears it. | `bd0f52e`, fix in `fix(hackenproof): TRSLSCA-3 - Prevent owner from bypassing admin pause` |
 | TRSLSCA-4 | Low | `check_and_update` fails closed (`EIdentityRequired`) once a policy is bound to an identity. Callers must use `check_and_update_with_identity`, which enforces the kill switch. | `35236d4` |
 | TRSLSCA-5 | None | `record_action` takes `&TxContext` and aborts with `ENotAuthorized` unless the sender is the identity owner or its agent. | `e5273a5` |
 | TRSLSCA-6 | None | Governance design documented on `AdminCap` and `governor`. `store` stays, because `init` must transfer the cap and the test harness moves it between transactions. The `governor` field is not an authorization source. | `d7592c1` |
@@ -45,4 +45,9 @@ commit of the branch.
 
 ## Final test result
 
-`sui move test` → `Test result: OK. Total tests: 35; passed: 35; failed: 0`
+`sui move test` → `Test result: OK. Total tests: 42; passed: 42; failed: 0`
+
+Regression tests: `owner_cannot_overwrite_admin_pause`, `owner_cannot_lift_admin_pause`
+(TRSLSCA-3), `proof_validity_above_cap_aborts`, `proof_validity_zero_aborts`
+(TRSLSCA-1), `transfer_approval_proof_moves_object` (TRSLSCA-2),
+`record_action_rejects_stranger`, `record_action_allows_agent` (TRSLSCA-5).

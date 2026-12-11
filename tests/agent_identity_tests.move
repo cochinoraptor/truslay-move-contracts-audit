@@ -14,6 +14,7 @@ module agent_firewall::agent_identity_tests {
 
     // Abort codes mirror the module constants (module-private, so numeric here):
     //   ENotAdmin=1 EAgentRevoked=2 EMetadataTooLong=3 EInvalidAgent=4 ENotOwner=5
+    //   ERegistryOverflow=6 ENotAuthorized=7
 
     /// The runner does not execute `init` (DECISIONS.md D9): build the shared
     /// registry and hand the cap to PUBLISHER, then open a tx where PUBLISHER owns it.
@@ -309,6 +310,59 @@ module agent_firewall::agent_identity_tests {
             let clock = clock::create_for_testing(scenario.ctx());
             agent_identity::revoke_agent_as_owner(&mut identity, &clock, scenario.ctx());
             clock::destroy_for_testing(clock);
+            test_scenario::return_shared(identity);
+        };
+        scenario.end();
+    }
+
+    // ===== Regression: TRSLSCA-5 record_action auth =====
+
+    /// REGRESSION TRSLSCA-5: a stranger can pass the shared identity object but
+    /// may not record an action and inflate the reputation.
+    #[test]
+    #[expected_failure(abort_code = 7, location = agent_firewall::agent_identity)]
+    fun record_action_rejects_stranger() {
+        let mut scenario = test_scenario::begin(PUBLISHER);
+        setup(&mut scenario);
+        let _id = register(&mut scenario, user_agent());
+        scenario.next_tx(STRANGER);
+        {
+            let mut identity = take_identity(&scenario);
+            let clock = clock::create_for_testing(scenario.ctx());
+            agent_identity::record_action(
+                &mut identity,
+                string::utf8(b"payment"),
+                1,
+                RECIPIENT,
+                &clock,
+                scenario.ctx(),
+            );
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(identity);
+        };
+        scenario.end();
+    }
+
+    /// The operational agent is still allowed to record its own actions.
+    #[test]
+    fun record_action_allows_agent() {
+        let mut scenario = test_scenario::begin(PUBLISHER);
+        setup(&mut scenario);
+        let _id = register(&mut scenario, user_agent());
+        scenario.next_tx(USER);
+        {
+            let mut identity = take_identity(&scenario);
+            let clock = clock::create_for_testing(scenario.ctx());
+            agent_identity::record_action(
+                &mut identity,
+                string::utf8(b"payment"),
+                7,
+                RECIPIENT,
+                &clock,
+                scenario.ctx(),
+            );
+            clock::destroy_for_testing(clock);
+            assert!(agent_identity::reputation(&identity) == 1, 150);
             test_scenario::return_shared(identity);
         };
         scenario.end();
