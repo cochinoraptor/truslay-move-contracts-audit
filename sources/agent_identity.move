@@ -58,8 +58,10 @@ module agent_firewall::agent_identity {
         id: UID,
         /// Monotonic counter; the id of an agent is its predecessor + 1.
         total_agents: u64,
-        /// Address allowed to penalize and revoke (publisher at deploy time).
-        /// Production: multi-sig / on-chain governance.
+        /// Address recorded as the deploy-time governor (publisher in `init`).
+        /// Exposed by `governor()` for off-chain monitors. It is NOT an
+        /// authorization source: authority is the `AdminCap`, so a stale or
+        /// unused governor address cannot grant rights (TRSLSCA-6).
         governor: address,
     }
 
