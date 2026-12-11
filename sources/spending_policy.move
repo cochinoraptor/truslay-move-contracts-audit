@@ -131,7 +131,10 @@ module agent_firewall::spending_policy {
     /// Capability minted only after every policy control passes.
     /// `key` without `drop`: it cannot be discarded silently, it must be consumed
     /// or transferred, which keeps settlement auditable.
-    public struct ApprovalProof has key {
+    ///
+    /// TRSLSCA-2: `store` lets the proof leave the minting PTB, so the documented
+    /// hand-off to a settlement service works. Use `transfer_approval_proof`.
+    public struct ApprovalProof has key, store {
         id: UID,
         /// Policy object id this proof was issued under.
         policy_id: ID,
