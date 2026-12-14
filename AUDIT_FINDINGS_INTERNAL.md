@@ -5,7 +5,7 @@
 their status in the final `agent_firewall` code, so the team has a remediation backlog.
 **Contract reference:** HackenProof Contract No. 23112026/01.
 **Code state:** the `agent_firewall` package on branch `remediation/hackenproof-2026`, at the branch
-tip; the audited baseline is `main` at `3088b55`. Build exit 0, 56/56 tests passing with
+tip; the audited baseline is `main` at `3088b55`. Build exit 0, 57/57 tests passing with
 `sui 1.85.2-e36218779b8c`.
 
 These findings were raised against the **previous** source (`truslay_contracts`, 211/105 lines,
@@ -184,7 +184,7 @@ mainnet: move both caps to a multisig, decide the upgrade policy, and publish th
 
 ## 4. Test coverage gaps that belong to this register
 
-The suite is 56/56 green, but nine branches are still untested; the list with suggested tests is the
+The suite is 57/57 green, but nine branches are still untested; the list with suggested tests is the
 G1–G10 register in [`docs/COVERAGE_MATRIX.md`](docs/COVERAGE_MATRIX.md) §7 (G6 is closed). The
 highest-value two: `remove_recipient` (G1) and `MAX_RECIPIENTS` (G2).
 The ledger merge at 64 entries is gap W-1 in the same file.

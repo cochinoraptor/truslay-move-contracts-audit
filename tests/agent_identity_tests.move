@@ -368,5 +368,32 @@ module agent_firewall::agent_identity_tests {
         scenario.end();
     }
 
+    /// TRSLSCA-5: the registered owner (the `register_agent` sender) may also
+    /// record an action on its own identity.
+    #[test]
+    fun record_action_allows_owner() {
+        let mut scenario = test_scenario::begin(PUBLISHER);
+        setup(&mut scenario);
+        let _id = register(&mut scenario, user_agent());
+        // PUBLISHER is the `owner` recorded at registration.
+        scenario.next_tx(PUBLISHER);
+        {
+            let mut identity = take_identity(&scenario);
+            let clock = clock::create_for_testing(scenario.ctx());
+            agent_identity::record_action(
+                &mut identity,
+                string::utf8(b"payment"),
+                7,
+                RECIPIENT,
+                &clock,
+                scenario.ctx(),
+            );
+            clock::destroy_for_testing(clock);
+            assert!(agent_identity::reputation(&identity) == 1, 151);
+            test_scenario::return_shared(identity);
+        };
+        scenario.end();
+    }
+
     fun user_agent(): address { USER }
 }

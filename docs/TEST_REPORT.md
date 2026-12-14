@@ -11,9 +11,9 @@ HackenProof Contract No. 23112026/01.
 | Package | `agent_firewall` (Move 2024, `edition = "2024.beta"`) |
 | Code state | branch `remediation/hackenproof-2026`, at the branch tip (TRSLSCA-1 remediation). The audited baseline is `main` at `3088b55` |
 | Framework dependency | `rev = "framework/testnet"`, resolved to `25e8dad32548bef9386a084f45e5ef233817d81b` in `Move.lock` (environment `testnet`) |
-| Result | build: success, **exit 0** · tests: **56 passed, 0 failed**, exit 0 |
+| Result | build: success, **exit 0** · tests: **57 passed, 0 failed**, exit 0 |
 
-**Status: all 56 tests passing — `sui move build` exit 0, `sui move test` exit 0, verified with Sui CLI
+**Status: all 57 tests passing — `sui move build` exit 0, `sui move test` exit 0, verified with Sui CLI
 1.85.2 (`sui 1.85.2-e36218779b8c`).**
 
 Source digests of the frozen files:
@@ -74,6 +74,7 @@ Running Move unit tests
 [ PASS    ] agent_firewall::agent_identity_tests::penalize_floors_at_zero
 [ PASS    ] agent_firewall::agent_identity_tests::record_action_aborts_after_revoke
 [ PASS    ] agent_firewall::agent_identity_tests::record_action_allows_agent
+[ PASS    ] agent_firewall::agent_identity_tests::record_action_allows_owner
 [ PASS    ] agent_firewall::agent_identity_tests::record_action_builds_reputation
 [ PASS    ] agent_firewall::agent_identity_tests::record_action_rejects_stranger
 [ PASS    ] agent_firewall::agent_identity_tests::register_assigns_sequential_ids
@@ -124,13 +125,13 @@ Running Move unit tests
 [ PASS    ] agent_firewall::spending_policy_tests::window_prorated_carry_bypass_aborts
 [ PASS    ] agent_firewall::spending_policy_tests::window_reopens_after_two_days
 [ PASS    ] agent_firewall::spending_policy_tests::zero_amount_aborts
-Test result: OK. Total tests: 56; passed: 56; failed: 0
+Test result: OK. Total tests: 57; passed: 57; failed: 0
 ```
 
 Test execution order is not stable across runs: the Sui runner executes test functions in parallel.
 
-**Counts:** `tests/spending_policy_tests.move` 42, `tests/agent_identity_tests.move` 13,
-`tests/mock_usdc_tests.move` 1, total 56. There is no `tests/boundary_tests.move`: the boundary
+**Counts:** `tests/spending_policy_tests.move` 42, `tests/agent_identity_tests.move` 14,
+`tests/mock_usdc_tests.move` 1, total 57. There is no `tests/boundary_tests.move`: the boundary
 cases (empty allowlist, duplicate recipient, one-millisecond-before-window, idempotent revoke) are
 folded into `spending_policy_tests.move`.
 
@@ -162,7 +163,7 @@ and no source file was touched.
 - **Events are not asserted.** `sui::test_scenario` gives a Move test no access to the event store,
   so the event types are verified by inspection against `SPECIFICATION.md` §1.5 and §2.5.
 - **No fuzzing, property testing or gas metering.** The invariants in `SPECIFICATION.md` §4 are
-  argued by inspection and by these 56 tests. Contention on the shared objects (§7.6) and allowlist
+  argued by inspection and by these 57 tests. Contention on the shared objects (§7.6) and allowlist
   gas (§9) are not measured.
 - **No published package.** The address is `0x0`; nothing here exercises a live deployment, real
   Circle USDC, or a sponsored transaction. The currency is `mock_usdc::MOCK_USDC`.
