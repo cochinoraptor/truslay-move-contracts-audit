@@ -11,16 +11,16 @@ HackenProof Contract No. 23112026/01.
 | Package | `agent_firewall` (Move 2024, `edition = "2024.beta"`) |
 | Code state | branch `remediation/hackenproof-2026`, at the branch tip (TRSLSCA-1 remediation). The audited baseline is `main` at `3088b55` |
 | Framework dependency | `rev = "framework/testnet"`, resolved to `25e8dad32548bef9386a084f45e5ef233817d81b` in `Move.lock` (environment `testnet`) |
-| Result | build: success, **exit 0** · tests: **56 passed, 0 failed**, exit 0 |
+| Result | build: success, **exit 0** · tests: **55 passed, 0 failed**, exit 0 |
 
-**Status: all 56 tests passing — `sui move build` exit 0, `sui move test` exit 0, verified with Sui CLI
+**Status: all 55 tests passing — `sui move build` exit 0, `sui move test` exit 0, verified with Sui CLI
 1.85.2 (`sui 1.85.2-e36218779b8c`).**
 
 Source digests of the frozen files:
 
 ```
 da4eb4d0019903f758ad0de0cbf069cfe116c46f00def9378f345e3b166dc060 *sources/agent_identity.move   (365 lines)
-0a3849020ee08b5add8acb233f98133424de7e85d84b981ff2aaac06de56d0bd *sources/spending_policy.move  (840 lines)
+c26128917330c44dade033bd3381253a73778e2b6243f141c475494754886e77 *sources/spending_policy.move  (801 lines)
 7560c8904b581b74305d2d6d0417cdfdbe48cb50923d682cc06af6f7f245bf88 *sources/mock_usdc.move       (55 lines, test fixture, out of audit scope)
 ```
 
@@ -47,7 +47,7 @@ INCLUDING DEPENDENCY Sui
 BUILDING agent_firewall
 ```
 
-The build prints **20 linter warnings and no errors**. The per-context `┌─`/`│` frames are collapsed
+The build prints **19 linter warnings and no errors**. The per-context `┌─`/`│` frames are collapsed
 here; the warning type and source location of each finding are listed below.
 
 | Warning | Count | Where | Meaning |
@@ -55,7 +55,6 @@ here; the warning type and source location of each finding are listed below.
 | `WC02021` duplicate alias | 12 | both modules + `mock_usdc` | `use sui::object::{Self, …}` etc. are provided by default in Move 2024. |
 | `WC09001` unused alias | 4 | both modules | `Self` imported but only the type is used. |
 | `WC09002` unused variable | 1 | `spending_policy.move` (`bind_identity`'s `ctx`) | Parameter kept for signature symmetry. |
-| `WSL02003` custom transfer/share/freeze policy | 1 | `spending_policy.move:638` | `transfer_approval_proof` moves a `key, store` object; informational. |
 | `WC04037` deprecated usage | 1 | `mock_usdc.move` (`coin::create_currency`) | Test fixture; superseded by `coin_registry`. |
 | `WC09011` unused constant | 1 | `agent_identity.move` (`ENotAdmin`) | Left over from the address-based authorization model the `AdminCap` replaced. |
 
@@ -69,22 +68,6 @@ are printed above the results; they are omitted here.
 
 ```
 Running Move unit tests
-[ PASS    ] agent_firewall::agent_identity_tests::assert_active_aborts_after_revoke
-[ PASS    ] agent_firewall::agent_identity_tests::governor_penalizes_via_cap
-[ PASS    ] agent_firewall::agent_identity_tests::identity_has_owner_and_metadata
-[ PASS    ] agent_firewall::agent_identity_tests::penalize_floors_at_zero
-[ PASS    ] agent_firewall::agent_identity_tests::record_action_aborts_after_revoke
-[ PASS    ] agent_firewall::agent_identity_tests::record_action_allows_agent
-[ PASS    ] agent_firewall::agent_identity_tests::record_action_builds_reputation
-[ PASS    ] agent_firewall::agent_identity_tests::record_action_rejects_stranger
-[ PASS    ] agent_firewall::agent_identity_tests::register_assigns_sequential_ids
-[ PASS    ] agent_firewall::agent_identity_tests::register_rejects_empty_metadata
-[ PASS    ] agent_firewall::agent_identity_tests::register_rejects_zero_agent_address
-[ PASS    ] agent_firewall::agent_identity_tests::revoke_as_owner_rejects_stranger
-[ PASS    ] agent_firewall::agent_identity_tests::revoke_is_idempotent
-[ PASS    ] agent_firewall::agent_identity_tests::update_metadata_aborts_after_revoke
-[ PASS    ] agent_firewall::agent_identity_tests::update_metadata_rotates_uri
-[ PASS    ] agent_firewall::mock_usdc_tests::init_freezes_metadata_and_treasury
 [ PASS    ] agent_firewall::spending_policy_tests::bind_identity_rejects_foreign_owner
 [ PASS    ] agent_firewall::spending_policy_tests::bind_identity_rejects_second_identity
 [ PASS    ] agent_firewall::spending_policy_tests::check_and_update_happy_path
@@ -117,21 +100,36 @@ Running Move unit tests
 [ PASS    ] agent_firewall::spending_policy_tests::set_limits_rejects_invalid
 [ PASS    ] agent_firewall::spending_policy_tests::spend_overflow_aborts
 [ PASS    ] agent_firewall::spending_policy_tests::stranger_cannot_pause_as_owner
-[ PASS    ] agent_firewall::spending_policy_tests::transfer_approval_proof_moves_object
 [ PASS    ] agent_firewall::spending_policy_tests::whitelist_allows_after_add_and_dedups
 [ PASS    ] agent_firewall::spending_policy_tests::whitelist_enforced
 [ PASS    ] agent_firewall::spending_policy_tests::window_boundary_does_not_double_budget
 [ PASS    ] agent_firewall::spending_policy_tests::window_does_not_reset_one_ms_before_day
 [ PASS    ] agent_firewall::spending_policy_tests::window_prorated_carry_bypass_aborts
 [ PASS    ] agent_firewall::spending_policy_tests::window_reopens_after_two_days
+[ PASS    ] agent_firewall::agent_identity_tests::assert_active_aborts_after_revoke
 [ PASS    ] agent_firewall::spending_policy_tests::zero_amount_aborts
-Test result: OK. Total tests: 56; passed: 56; failed: 0
+[ PASS    ] agent_firewall::agent_identity_tests::governor_penalizes_via_cap
+[ PASS    ] agent_firewall::agent_identity_tests::identity_has_owner_and_metadata
+[ PASS    ] agent_firewall::agent_identity_tests::penalize_floors_at_zero
+[ PASS    ] agent_firewall::agent_identity_tests::record_action_aborts_after_revoke
+[ PASS    ] agent_firewall::agent_identity_tests::record_action_allows_agent
+[ PASS    ] agent_firewall::agent_identity_tests::record_action_builds_reputation
+[ PASS    ] agent_firewall::agent_identity_tests::record_action_rejects_stranger
+[ PASS    ] agent_firewall::agent_identity_tests::register_assigns_sequential_ids
+[ PASS    ] agent_firewall::agent_identity_tests::register_rejects_empty_metadata
+[ PASS    ] agent_firewall::agent_identity_tests::register_rejects_zero_agent_address
+[ PASS    ] agent_firewall::agent_identity_tests::revoke_as_owner_rejects_stranger
+[ PASS    ] agent_firewall::agent_identity_tests::revoke_is_idempotent
+[ PASS    ] agent_firewall::agent_identity_tests::update_metadata_aborts_after_revoke
+[ PASS    ] agent_firewall::agent_identity_tests::update_metadata_rotates_uri
+[ PASS    ] agent_firewall::mock_usdc_tests::init_freezes_metadata_and_treasury
+Test result: OK. Total tests: 55; passed: 55; failed: 0
 ```
 
 Test execution order is not stable across runs: the Sui runner executes test functions in parallel.
 
-**Counts:** `tests/spending_policy_tests.move` 42, `tests/agent_identity_tests.move` 13,
-`tests/mock_usdc_tests.move` 1, total 56. There is no `tests/boundary_tests.move`: the boundary
+**Counts:** `tests/spending_policy_tests.move` 41, `tests/agent_identity_tests.move` 13,
+`tests/mock_usdc_tests.move` 1, total 55. There is no `tests/boundary_tests.move`: the boundary
 cases (empty allowlist, duplicate recipient, one-millisecond-before-window, idempotent revoke) are
 folded into `spending_policy_tests.move`.
 
@@ -163,7 +161,7 @@ and no source file was touched.
 - **Events are not asserted.** `sui::test_scenario` gives a Move test no access to the event store,
   so the event types are verified by inspection against `SPECIFICATION.md` §1.5 and §2.5.
 - **No fuzzing, property testing or gas metering.** The invariants in `SPECIFICATION.md` §4 are
-  argued by inspection and by these 56 tests. Contention on the shared objects (§7.6) and allowlist
+  argued by inspection and by these 55 tests. Contention on the shared objects (§7.6) and allowlist
   gas (§9) are not measured.
 - **No published package.** The address is `0x0`; nothing here exercises a live deployment, real
   Circle USDC, or a sponsored transaction. The currency is `mock_usdc::MOCK_USDC`.

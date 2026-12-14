@@ -45,11 +45,11 @@ path the payment can be forced through:
 - **With the atomic gate** (`check_and_update` / `check_and_update_with_identity` in the same PTB as
   the split and transfer), an unauthorized payment is impossible: the abort reverts the coin movement.
   The anchored amount can be reconciled to the `SpendApproved` event of the same transaction.
-- **With an approval proof**, nothing on-chain requires the settlement service to have checked the
-  proof, and nothing proves that the amount anchored equals the amount authorized. The proof is an
-  attestation the consumer must verify (`proof_amount`, `proof_recipient`, `proof_policy_id`,
-  `proof_is_valid`) and then burn with `consume_approval_proof`, which also checks that the proof
-  belongs to the supplied policy and that its bound identity is active.
+- **With an approval proof**, the proof cannot leave its PTB, so it can only support an anchor written
+  in that same transaction; it cannot authorize a later settlement. Nothing proves that the amount
+  anchored equals the amount authorized. The consumer must verify (`proof_amount`, `proof_recipient`,
+  `proof_policy_id`, `proof_is_valid`) and then burn it with `consume_approval_proof`, which also
+  checks that the proof belongs to the supplied policy and that its bound identity is active.
 
 So Layer 7 anchoring is an **enforcement guarantee** only on the atomic path, and an **evidence
 trail** on the proof path. An integrator must not use a proof to justify skipping the atomic gate
@@ -63,8 +63,8 @@ in a transaction — is a decision of that path and does not change the audited 
 That would be a scope change, not a fix to these modules. The natural shape is an entry function that
 takes the root together with the proof that justifies it, consumes the `ApprovalProof` in the same
 transaction, and refuses to anchor a batch that was never authorized by a `SpendingPolicy`. Half of
-that already exists: `ApprovalProof` is `key, store` without `drop` and `consume_approval_proof`
-deletes it, so a settlement-or-anchor function could consume the proof in the same transaction it
-writes the root.
+that already exists: `ApprovalProof` is `key` without `store` or `drop` and
+`consume_approval_proof` deletes it, so an anchor function could consume the proof in the same
+transaction it writes the root.
 Nothing of the sort exists today, and this repository deliberately does not add it: the audited code
 is delivered as reviewed.

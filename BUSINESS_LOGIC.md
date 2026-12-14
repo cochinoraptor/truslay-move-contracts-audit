@@ -34,7 +34,7 @@ Four clarifications, so the auditor does not have to ask for them:
 - **This repository contains no SDK code.** No TypeScript, JavaScript, Next.js, package manifest, `node_modules/`, build output or deployment configuration — only the Move modules, `sources/mock_usdc.move` (a test-only currency fixture, out of scope), the Move manifest, the Move unit tests and Markdown documentation.
 - **The modules never touch a coin.** Neither imports `sui::coin`, holds a balance, or splits/joins/transfers USDC. They generate *authorization*; the `Coin<USDC>` movement happens in the settlement path.
 - **Where the two halves meet.** The on-chain approval is the record the anchored ledger and the payment path rely on; the local SDK's evaluation is what blocks the action in the local-first flow. Nothing on-chain proves the local decision ran, and no on-chain state is required for it to run.
-- **Two settlement paths exist and they are not equivalent.** The atomic gate (`check_and_update`, same transaction as the transfer) is the only on-chain mechanism that makes a payment impossible without authorization. The proof path (`ApprovalProof`) is an attestation that a settlement service chooses to honour. §5 and §7 state the difference plainly.
+- **Two authorization paths exist and they are not equivalent.** The atomic gate (`check_and_update`, same transaction as the transfer) is the only on-chain mechanism that makes a payment impossible without authorization. The proof path (`ApprovalProof`) is an atomic in-PTB receipt: it cannot be used in a later transaction. §5 and §7 state the difference plainly.
 
 ---
 
@@ -75,7 +75,7 @@ Each recipient is added by the company's capability. The list is capped at 128 p
 Two paths, chosen by the integration:
 
 - **Atomic gate.** `check_and_update_with_identity` runs in the *same transaction* as the USDC split and transfer. It checks the caller is the agent, the policy is neither paused nor revoked, the identity is bound and active, the amount is positive and within both limits, and the payee is on the list. If any check fails the whole transaction reverts — the payment cannot happen. The legacy `check_and_update` now refuses to run once the policy is bound to an identity (`EIdentityRequired`), so it cannot skip the kill switch.
-- **Approval proof (Circle / external settlement).** `generate_approval_proof` runs the same checks and mints an `ApprovalProof` object with a lifetime of at most 5 minutes. The budget is charged at that moment. A settlement service can require this proof before releasing funds, and burns it with `consume_approval_proof`, which takes the policy and the identity and checks that the proof belongs to that policy, the policy is not paused or revoked, and the identity is active. `proof_is_valid` applies the same checks and returns true or false.
+- **Approval proof (in-PTB receipt).** `generate_approval_proof` runs the same checks and mints an `ApprovalProof` receipt with a lifetime of at most 5 minutes. The budget is charged at that moment. TRSLSCA-2: the receipt cannot leave the transaction. The same PTB consumes it with `consume_approval_proof`, which takes the policy and the identity and checks that the proof belongs to that policy, the policy is not paused or revoked, and the identity is active. `proof_is_valid` applies the same checks and returns true or false.
 
 ### Step 6 — The daily budget rolls
 
@@ -147,7 +147,7 @@ A freelancer leaves the team: the studio **removes** that address from the list,
 
 From the company's point of view, the console shows which agents exist, which are active, what each policy allows, how much has been spent in the current window, and every payee. The console reads this from the public chain record; it cannot change it.
 
-**Stated plainly:** the contract authorizes and counts; it does not move USDC. On the atomic path the guarantee is same-transaction atomicity. On the proof path the guarantee is that a proof exists only if the controls passed and can be consumed only once. The settlement service must pass the policy and identity to `consume_approval_proof`, which refuses a proof from another policy or a revoked identity, and must still check the proof's amount and recipient before moving funds.
+**Stated plainly:** the contract authorizes and counts; it does not move USDC. On the atomic path the guarantee is same-transaction atomicity. On the proof path the guarantee is that a proof exists only if the controls passed and can be consumed only once. The PTB must pass the policy and identity to `consume_approval_proof`, which refuses a proof from another policy or a revoked identity, and must still check the proof's amount and recipient before moving funds.
 
 ---
 
@@ -212,7 +212,7 @@ Written for the audit sponsor and for operations, so no one assumes a guarantee 
 | Not provided | Consequence in practice |
 |---|---|
 | **An unbound policy has no identity** | `check_and_update` fails closed once a policy is bound (`EIdentityRequired`). A policy that is never bound never consults an identity, so bind every production policy and use `check_and_update_with_identity`. |
-| **A proof is not a Circle-verified signature** | Sui has no ERC-20 allowance and Circle's USDC exposes no `approve`. The proof is honoured only by a settlement service that chooses to check it and calls `consume_approval_proof` with the policy and identity. |
+| **A proof is not a Circle-verified signature** | Sui has no ERC-20 allowance and Circle's USDC exposes no `approve`. The proof is an atomic in-PTB receipt: it is consumed in the same transaction that mints it, and a later transaction cannot use it. |
 | **Reputation is self-reported** | Only the identity's owner or its agent may call `record_action`, so no third party can inflate the score. The score is still self-reported and is corrected only by the admin's `penalize`. |
 | **No refund for an unused proof** | The budget is charged at issuance; an abandoned or expired proof burns that window capacity. Fail-closed by design. |
 | **No key rotation in place** | The agent address is immutable; rotation means a new identity and a new policy. |
@@ -223,4 +223,4 @@ None of this is hidden in the code: every gap above is the absence of a feature 
 
 ---
 
-*Document version 2.2 — aligned with the remediated `remediation/hackenproof-2026` branch at its tip: two settlement paths, `ApprovalProof` capability with policy/identity re-checks at settlement, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle USDC settlement, rolling 24 h budget, 56 tests verified with `sui 1.85.2`. Supersedes rev. 1.2, which described `truslay_contracts` and `evaluate_transfer`. Prepared for HackenProof Contract No. 23112026/01.*
+*Document version 2.3 — aligned with the remediated `remediation/hackenproof-2026` branch at its tip: two authorization paths, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle USDC settlement, rolling 24 h budget, 55 tests verified with `sui 1.85.2`. Supersedes rev. 1.2, which described `truslay_contracts` and `evaluate_transfer`. Prepared for HackenProof Contract No. 23112026/01.*

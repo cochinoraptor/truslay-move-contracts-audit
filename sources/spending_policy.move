@@ -2,24 +2,22 @@
 ///
 /// ARCHITECTURE (read this before reviewing the code):
 ///
-/// This module NEVER moves funds. It moves AUTHORIZATION. Two settlement paths
+/// This module NEVER moves funds. It moves AUTHORIZATION. Two authorization paths
 /// are supported, and both are enforced on-chain:
 ///
 /// 1. `check_and_update` — the atomic gate used by the current firewall. It is
 ///    called in the SAME PTB as the `Coin<USDC>` split and transfer, so an abort
 ///    here reverts the payment too. The transaction digest is the proof.
-/// 2. `generate_approval_proof` — mints an `ApprovalProof` capability object that
-///    is only produced after every control passes. It is the artifact an
-///    off-chain settlement service (Circle, a treasury signer, a PSP) can require
-///    before it releases funds, and `consume_approval_proof` burns it for
-///    single use.
+/// 2. `generate_approval_proof` — mints an `ApprovalProof` after every control
+///    passes. TRSLSCA-2: the proof has `key` without `store` or `drop`, so it is
+///    an atomic in-PTB receipt. It cannot leave the transaction, and its only
+///    exit is `consume_approval_proof` in that same PTB.
 ///
 /// IMPORTANT, for auditors and integrators: Sui has no ERC-20 style allowance
 /// and Circle's `usdc::USDC` on Sui exposes no "approve" entry point. An
-/// `ApprovalProof` is therefore an on-chain attestation that a settlement
-/// service chooses to honor — it is NOT a signature Circle verifies, and it is
-/// not by itself a transfer restriction. The only on-chain guarantee that a
-/// payment cannot happen without authorization is path 1 (same-PTB abort).
+/// `ApprovalProof` is NOT a signature Circle verifies, and it is not a transfer
+/// restriction. The only on-chain guarantee that a payment cannot happen without
+/// authorization is path 1 (same-PTB abort).
 /// Never let a new integration treat a proof as authorization to skip the
 /// atomic gate.
 ///
@@ -151,13 +149,11 @@ module agent_firewall::spending_policy {
         nonce: u64,
     }
 
-    /// Capability minted only after every policy control passes.
-    /// `key` without `drop`: it cannot be discarded silently, it must be consumed
-    /// or transferred, which keeps settlement auditable.
-    ///
-    /// TRSLSCA-2: `store` lets the proof leave the minting PTB, so the documented
-    /// hand-off to a settlement service works. Use `transfer_approval_proof`.
-    public struct ApprovalProof has key, store {
+    /// Atomic receipt minted only after every policy control passes.
+    /// TRSLSCA-2: `key` without `store` or `drop`. The proof cannot leave the
+    /// minting PTB and cannot be discarded, so its only exit is
+    /// `consume_approval_proof` in that same PTB.
+    public struct ApprovalProof has key {
         id: UID,
         /// Policy object id this proof was issued under.
         policy_id: ID,
@@ -249,12 +245,6 @@ module agent_firewall::spending_policy {
         proof_id: ID,
         amount: u64,
         recipient: address,
-    }
-
-    /// Emitted when an expired proof is destroyed.
-    public struct ApprovalProofExpired has copy, drop {
-        policy_id: ID,
-        proof_id: ID,
     }
 
     /// Creates the governance cap and gives it to the publisher.
@@ -526,8 +516,8 @@ module agent_firewall::spending_policy {
     /// double-spend the window. An expired proof does not refund the budget: the
     /// policy fails closed instead of returning capacity.
     ///
-    /// The caller owns the returned proof and must either transfer it to the
-    /// settlement service or burn it with `consume_approval_proof` in the same PTB.
+    /// The caller owns the returned proof and must burn it with
+    /// `consume_approval_proof` in the same PTB; it cannot leave that PTB.
     public fun generate_approval_proof<T>(
         policy: &mut SpendingPolicy<T>,
         identity: &AgentIdentity,
@@ -608,35 +598,6 @@ module agent_firewall::spending_policy {
             expires_at_ms: _,
         } = proof;
         object::delete(id);
-    }
-
-    /// Destroys an expired proof so it cannot leak an object forever.
-    /// Refuses to destroy a proof that is still valid.
-    public fun expire_approval_proof(proof: ApprovalProof, clock: &Clock) {
-        assert!(clock.timestamp_ms() > proof.expires_at_ms, EProofExpired);
-        event::emit(ApprovalProofExpired {
-            policy_id: proof.policy_id,
-            proof_id: object::id(&proof),
-        });
-        let ApprovalProof {
-            id,
-            policy_id: _,
-            policy_nonce: _,
-            agent_id: _,
-            agent: _,
-            amount: _,
-            recipient: _,
-            issued_at_ms: _,
-            expires_at_ms: _,
-        } = proof;
-        object::delete(id);
-    }
-
-    /// Hands a proof to the settlement service. TRSLSCA-2: the proof is now
-    /// `store`, so it can leave the minting PTB through this explicit path
-    /// instead of being stuck in the transaction that created it.
-    public fun transfer_approval_proof(proof: ApprovalProof, to: address) {
-        transfer::transfer(proof, to);
     }
 
     // ---------- Internal validation ----------

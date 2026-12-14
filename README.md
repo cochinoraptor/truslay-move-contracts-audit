@@ -9,7 +9,7 @@ the HackenProof Preliminary Report; see [`REMEDIATION_SUMMARY.md`](REMEDIATION_S
 | Path | Lines | Role |
 |---|---|---|
 | `sources/agent_identity.move` | 365 | `AgentRegistry`, `AgentIdentity` (shared): registration, metadata, reputation, one-way revocation, `AdminCap` |
-| `sources/spending_policy.move` | 840 | `SpendingPolicy<T>` (shared) and `ApprovalProof`: per-tx / 24 h limits, allowlist, pause/revoke, atomic check, proof lifecycle |
+| `sources/spending_policy.move` | 803 | `SpendingPolicy<T>` (shared) and `ApprovalProof`: per-tx / 24 h limits, allowlist, pause/revoke, atomic check, proof lifecycle |
 | `sources/mock_usdc.move` | 55 | **Test fixture only** (`MOCK_USDC` one-time witness + `mint`). Out of audit scope. |
 
 Only the two modules above are in scope. Everything else — the manifest, the tests and the
@@ -22,7 +22,7 @@ tip after the TRSLSCA-1 remediation. The frozen state that was audited is `main`
 | File | SHA-256 |
 |---|---|
 | `sources/agent_identity.move` | `da4eb4d0019903f758ad0de0cbf069cfe116c46f00def9378f345e3b166dc060` |
-| `sources/spending_policy.move` | `0a3849020ee08b5add8acb233f98133424de7e85d84b981ff2aaac06de56d0bd` |
+| `sources/spending_policy.move` | `c26128917330c44dade033bd3381253a73778e2b6243f141c475494754886e77` |
 | `sources/mock_usdc.move` | `7560c8904b581b74305d2d6d0417cdfdbe48cb50923d682cc06af6f7f245bf88` |
 
 ## What the contracts do
@@ -33,11 +33,11 @@ They move **authorization**, never USDC. Two settlement paths:
   the `Coin<USDC>` split and transfer; an abort reverts the payment. `check_and_update` refuses to
   run on a policy that is bound to an identity (`EIdentityRequired`), so the kill switch cannot be
   skipped.
-- **Approval proof** — `generate_approval_proof` mints an `ApprovalProof` capability (budget debited at
-  issuance, lifetime capped at 5 minutes). A settlement service burns it with
-  `consume_approval_proof`, which takes the policy and identity and aborts unless the proof belongs to
-  that policy and the bound identity is active. `proof_is_valid` applies the same checks and returns a
-  boolean.
+- **Approval proof** — `generate_approval_proof` mints an `ApprovalProof` receipt (budget debited at
+  issuance, lifetime capped at 5 minutes). TRSLSCA-2: the receipt has `key` without `store` or `drop`, so
+  the same PTB must consume it with `consume_approval_proof`. That call takes the policy and identity
+  and aborts unless the proof belongs to that policy and the bound identity is active. A later
+  transaction cannot use the proof.
 
 The identity kill switch (`revoked`) is enforced on the identity-aware paths through
 `agent_identity::assert_active`. Both objects are **shared**, which is what lets the agent act
@@ -54,7 +54,7 @@ sui move build
 sui move test
 ```
 
-Expected result: build exit 0 (linter warnings only, no errors) and **56 unit tests passing,
+Expected result: build exit 0 (linter warnings only, no errors) and **55 unit tests passing,
 0 failed**. The verbatim output of the reference run is in
 [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md).
 
@@ -74,7 +74,7 @@ same dependency tree on any machine even though `Move.toml` names the `framework
 │   └── mock_usdc.move        # test fixture, out of scope
 ├── tests/
 │   ├── agent_identity_tests.move    # 13 tests
-│   ├── spending_policy_tests.move   # 42 tests (incl. remediation and boundary cases)
+│   ├── spending_policy_tests.move   # 41 tests (incl. remediation and boundary cases)
 │   └── mock_usdc_tests.move         # 1 test
 ├── docs/
 │   ├── TEST_REPORT.md        # verbatim build and test output
@@ -103,15 +103,15 @@ same dependency tree on any machine even though `Move.toml` names the `framework
 
 Stated in full in `SPECIFICATION.md` §14. The three that matter most to an integrator:
 
-1. `ApprovalProof` is an internal capability, **not** a Circle-verified signature. Sui has no
-   ERC-20 allowance; only the same-PTB atomic gate makes a payment impossible without authorization.
+1. `ApprovalProof` is an in-PTB receipt, **not** a Circle-verified signature. Sui has no ERC-20
+   allowance; only the same-PTB atomic gate makes a payment impossible without authorization.
 2. `consume_approval_proof` re-checks the policy and identity, but not the allowlist or the budget.
-   The settlement service must still compare `proof_amount` and `proof_recipient` with the payment.
+   The consumer must still compare `proof_amount` and `proof_recipient` with the payment.
 3. `record_action` accepts only the identity's owner or its agent, but reputation is still
    self-reported.
 
-Also: an unused proof is not refunded, and `set_limits` can lower `max_daily` below the current
-`window_spent`, which blocks spending until the window rolls (fail closed).
+Also: `set_limits` can lower `max_daily` below the current `window_spent`, which blocks spending
+until the window rolls (fail closed).
 
 ## Out of scope
 

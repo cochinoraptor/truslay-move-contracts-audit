@@ -5,7 +5,7 @@
 their status in the final `agent_firewall` code, so the team has a remediation backlog.
 **Contract reference:** HackenProof Contract No. 23112026/01.
 **Code state:** the `agent_firewall` package on branch `remediation/hackenproof-2026`, at the branch
-tip; the audited baseline is `main` at `3088b55`. Build exit 0, 56/56 tests passing with
+tip; the audited baseline is `main` at `3088b55`. Build exit 0, 55/55 tests passing with
 `sui 1.85.2-e36218779b8c`.
 
 These findings were raised against the **previous** source (`truslay_contracts`, 211/105 lines,
@@ -167,8 +167,8 @@ correction, not a proof. Closed as TRSLSCA-5; the firewall must pass `ctx` at it
 ### INT-017 — a proof is not a Circle-verified authorization (HIGH, design)
 
 Sui has no ERC-20 allowance and Circle's `usdc::USDC` exposes no `approve`. `ApprovalProof` is an
-on-chain attestation that a settlement service **chooses** to honour; it is not a signature Circle
-verifies, and it does not by itself restrict a transfer. Only the same-PTB gate does that. The
+atomic in-PTB receipt; it is not a signature Circle verifies, and it does not by itself restrict a
+transfer. Only the same-PTB gate does that. The
 risk is integration-side: any consumer that treats a proof as permission to skip the atomic gate
 removes the package's only on-chain enforcement. Documented in `SPECIFICATION.md` §8 and §14.1, and
 in the header comment of `spending_policy.move`.
@@ -184,9 +184,9 @@ mainnet: move both caps to a multisig, decide the upgrade policy, and publish th
 
 ## 4. Test coverage gaps that belong to this register
 
-The suite is 56/56 green, but nine branches are still untested; the list with suggested tests is the
+The suite is 55/55 green, but nine branches are still untested; the list with suggested tests is the
 G1–G10 register in [`docs/COVERAGE_MATRIX.md`](docs/COVERAGE_MATRIX.md) §7 (G6 is closed). The
-highest-value three: `remove_recipient` (G1), `MAX_RECIPIENTS` (G2) and `expire_approval_proof` (G5).
+highest-value two: `remove_recipient` (G1) and `MAX_RECIPIENTS` (G2).
 The ledger merge at 64 entries is gap W-1 in the same file.
 
 ---

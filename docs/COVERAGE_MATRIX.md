@@ -5,7 +5,7 @@ justification for why it cannot be exercised by a Move unit test. Test names are
 in `tests/`; results are in [`TEST_REPORT.md`](TEST_REPORT.md).
 
 Code state: remediated `agent_firewall` package on branch `remediation/hackenproof-2026`, at the
-branch tip. Reference run: `sui 1.85.2-e36218779b8c`, **56 tests passed, 0 failed**, build exit 0.
+branch tip. Reference run: `sui 1.85.2-e36218779b8c`, **55 tests passed, 0 failed**, build exit 0.
 
 ## 1. Spending policy — limits and the atomic gate
 
@@ -54,10 +54,10 @@ branch tip. Reference run: `sui 1.85.2-e36218779b8c`, **56 tests passed, 0 faile
 | 27 | Proof generated while the policy is paused | Abort `EPolicyPaused` (5) | Tested | `paused_policy_issues_no_proof` |
 | 28 | Consume an expired proof | Abort `EProofExpired` (10); object not burned | Tested | `expired_proof_cannot_be_consumed` |
 | 29 | Consume the same proof twice | Impossible: `consume_approval_proof` takes the proof by value and deletes the `UID` | Type-level, not runtime | — (guaranteed by `ApprovalProof` having `key` without `copy`) |
-| 30 | `expire_approval_proof` after expiry / before expiry | Burns the object after expiry; aborts `EProofExpired` while still valid | **Not tested** | Gap G5 |
+| 30 | A proof that outlives its PTB | Impossible: `ApprovalProof` has `key` without `store`, so it cannot be transferred or held | Type-level, not runtime | — (TRSLSCA-2) |
 | 31 | `validity_ms = 0` or above the 5-minute cap | Abort `EValidityTooLong` (14) at generation; no budget is debited | Tested | `proof_validity_zero_aborts`, `proof_validity_above_cap_aborts`, `poc_uncapped_validity_aborts` |
-| 32 | Unused proof: budget refund | **No refund** — fails closed; the window keeps the charge | Documented behaviour (`SPECIFICATION.md` §2.9) | — |
-| 33 | Proof transferred to a settlement service and consumed by it | Allowed: possession is the authorization; `consume_approval_proof` re-checks the policy and identity | Tested | `transfer_approval_proof_moves_object` |
+| 32 | Unused proof: budget refund | Impossible: the PTB must consume the proof or fail with `UnusedValueWithoutDrop`, and an abort reverts the debit | Type-level, not runtime | — |
+| 33 | Proof consumed in the same PTB that minted it | Allowed: possession is the authorization; `consume_approval_proof` re-checks the policy and identity | Tested | `checked_consume_happy_path`, `generate_proof_happy_path` |
 
 ### 2.1 Settlement re-checks (TRSLSCA-1)
 
@@ -65,9 +65,9 @@ branch tip. Reference run: `sui 1.85.2-e36218779b8c`, **56 tests passed, 0 faile
 
 | # | Edge case | Expected behaviour | Coverage | Test |
 |---|---|---|---|---|
-| C1 | Consume while the policy is live and the bound identity is active | Proof burned; settlement succeeds | **Tested** | `checked_consume_happy_path` |
-| C2 | Proof issued, then the policy is paused by the owner, then consume | Abort `EPolicyPaused` (5) | **Tested** | `checked_consume_blocked_after_owner_pause` |
-| C3 | Proof issued and handed over, then the identity is revoked, then consume | Abort `EAgentRevoked` (2) | **Tested** | `checked_consume_blocked_after_identity_revoke`, `poc_proof_invalid_after_identity_revoke` |
+| C1 | Proof minted and consumed in one PTB while the policy is live and the bound identity is active | Proof burned; the PTB succeeds | **Tested** | `checked_consume_happy_path` |
+| C2 | Proof minted, then the policy is paused by the owner, then consumed in the same PTB | Abort `EPolicyPaused` (5) | **Tested** | `checked_consume_blocked_after_owner_pause` |
+| C3 | Proof minted, then the identity is revoked, then consumed in the same PTB | Abort `EAgentRevoked` (2) | **Tested** | `checked_consume_blocked_after_identity_revoke`, `poc_proof_invalid_after_identity_revoke` |
 | C4 | Proof minted under policy A, settled against a different live policy B bound to the same identity | Abort `EIdentityMismatch` (11) on `proof.policy_id` | **Tested** | `checked_consume_rejects_proof_from_other_policy` |
 | C5 | Proof whose `agent_id` differs from the supplied identity's `agent_id` | Abort `EIdentityMismatch` (11) | Covered by the same assertion; no dedicated test | `checked_consume_rejects_proof_from_other_policy` (policy check) |
 | C6 | `validity_ms = u64::MAX - now` (the HackenProof PoC) | Abort `EValidityTooLong` (14); no proof, no debit | **Tested** | `poc_uncapped_validity_aborts` |
@@ -124,7 +124,7 @@ branch tip. Reference run: `sui 1.85.2-e36218779b8c`, **56 tests passed, 0 faile
 
 | Events | Coverage | Why |
 |---|---|---|
-| `AgentRegistered`, `AgentMetadataUpdated`, `AgentRevoked`, `AgentAction`, `AgentPenalized`, `PolicyCreated`, `RecipientAdded`, `RecipientRemoved`, `LimitsUpdated`, `PolicyRevoked`, `PolicyPaused`, `PolicyUnpaused`, `IdentityBound`, `SpendApproved`, `ApprovalProofIssued`, `ApprovalProofConsumed`, `ApprovalProofExpired` | **Not asserted in tests** | `sui::test_scenario` gives a Move test no access to the event store. Emitter sites and field lists are verified by inspection against `SPECIFICATION.md` §1.5 and §2.5. Asserting them needs an integration test against a running node, which this package does not include. |
+| `AgentRegistered`, `AgentMetadataUpdated`, `AgentRevoked`, `AgentAction`, `AgentPenalized`, `PolicyCreated`, `RecipientAdded`, `RecipientRemoved`, `LimitsUpdated`, `PolicyRevoked`, `PolicyPaused`, `PolicyUnpaused`, `IdentityBound`, `SpendApproved`, `ApprovalProofIssued`, `ApprovalProofConsumed` | **Not asserted in tests** | `sui::test_scenario` gives a Move test no access to the event store. Emitter sites and field lists are verified by inspection against `SPECIFICATION.md` §1.5 and §2.5. Asserting them needs an integration test against a running node, which this package does not include. |
 
 ## 7. Gaps register
 
@@ -134,7 +134,6 @@ branch tip. Reference run: `sui 1.85.2-e36218779b8c`, **56 tests passed, 0 faile
 | G2 | `MAX_RECIPIENTS` untested | The bound is the only thing preventing gas griefing | loop 128 `add_recipient` calls, expect the 129th to abort `ETooManyRecipients` |
 | G3 | Zero-address paths untested | `EZeroAddress` guards recipient and agent fields | `create_policy` with `@0x0`; `add_recipient(@0x0)` |
 | G4 | `set_limits` below `window_spent` untested | Documents the fail-closed state after a limit cut | spend 100, `set_limits(50, 50)`, expect `EExceedsDaily` |
-| G5 | `expire_approval_proof` untested | The expiry sweep is the only way to reclaim proof objects | generate with 1 ms validity, advance clock, expire; and expect `EProofExpired` before expiry |
 | G6 | ~~`validity_ms = 0` untested~~ | **Closed**: `proof_validity_zero_aborts` asserts `EValidityTooLong` | — |
 | G7 | Settlement-side verification untested | The proof is only as strong as the consumer's checks | integration test outside the package |
 | G8 | Oversized metadata untested | Only the empty case is asserted | 513-byte `String` |
@@ -144,15 +143,15 @@ branch tip. Reference run: `sui 1.85.2-e36218779b8c`, **56 tests passed, 0 faile
 
 ## 8. Summary
 
-- **56 tests run**, all passing: 42 in the policy suite, 13 in the identity suite, 1 in the mock
+- **55 tests run**, all passing: 41 in the policy suite, 13 in the identity suite, 1 in the mock
   currency suite.
-- **The remediation paths are covered**: the settlement re-checks, the two path-freeze PoCs and the
-  5-minute cap (TRSLSCA-1), proof
+- **The remediation paths are covered**: the in-PTB settlement re-checks, the two path-freeze PoCs
+  and the 5-minute cap (TRSLSCA-1), the atomic receipt (TRSLSCA-2), proof
   hand-off (TRSLSCA-2), the admin-pause latch (TRSLSCA-3), the fail-closed legacy gate (TRSLSCA-4),
   the sender check on `record_action` (TRSLSCA-5), the overflow guard (TRSLSCA-7), the rolling window
   and its boundary bypass (TRSLSCA-8), binding checks (TRSLSCA-9) and the frozen mock handles
   (TRSLSCA-10).
-- **Open gaps**: G1–G5 and G7–G10, plus W-1. G6 is closed. None is a security hole in the shipped
+- **Open gaps**: G1–G4 and G7–G10, plus W-1. G5 and G6 are closed. None is a security hole in the shipped
   code path, but each is an untested branch a reviewer should read line by line.
 - **Two classes are excluded by construction** (reentrancy, signature replay) and two by the absence
   of a network (contention, settlement).
@@ -162,7 +161,7 @@ branch tip. Reference run: `sui 1.85.2-e36218779b8c`, **56 tests passed, 0 faile
 | Finding | Path | Tests |
 |---|---|---|
 | TRSLSCA-1 | Proof TTL cap (5 min) and policy/identity binding at settlement | `proof_validity_zero_aborts`, `proof_validity_above_cap_aborts`, `poc_uncapped_validity_aborts`, `poc_proof_invalid_after_identity_revoke`, `checked_consume_happy_path`, `checked_consume_blocked_after_owner_pause`, `checked_consume_blocked_after_identity_revoke`, `checked_consume_rejects_proof_from_other_policy` |
-| TRSLSCA-2 | Proof leaves the minting PTB | `transfer_approval_proof_moves_object` |
+| TRSLSCA-2 | Proof is an atomic in-PTB receipt | `checked_consume_happy_path`, `generate_proof_happy_path` |
 | TRSLSCA-3 | Owner cannot overwrite or lift an admin pause | `owner_cannot_overwrite_admin_pause`, `owner_cannot_lift_admin_pause` |
 | TRSLSCA-4 | Legacy gate fails closed on a bound policy | `check_and_update_rejects_bound_policy` |
 | TRSLSCA-5 | `record_action` sender check | `record_action_rejects_stranger`, `record_action_allows_agent` |

@@ -4,7 +4,7 @@ Branch: `remediation/hackenproof-2026`, HEAD at the branch tip
 Base commit: `3088b55` (frozen state that was audited)
 Scope: Truslay Move contracts (`agent_firewall`)
 
-All 10 findings are resolved. The test suite has 56 tests, and all 56 pass on the
+All 10 findings are resolved. The test suite has 55 tests, and all 55 pass on the
 branch head. The other artifacts (README, SPECIFICATION, BUSINESS_LOGIC, DELIVERY_CHECKLIST, docs/)
 describe this same remediated code.
 
@@ -13,7 +13,7 @@ describe this same remediated code.
 | ID | Severity | Fix | Commit |
 | --- | --- | --- | --- |
 | TRSLSCA-1 | Medium | **Fully resolved.** The proof lifetime is capped at `MAX_PROOF_VALIDITY_MS` (300,000 ms = 5 min); a request outside `0 < validity_ms <= 300,000` aborts with `EValidityTooLong` (14). `consume_approval_proof` and `proof_is_valid` now take `&SpendingPolicy<T>` and `&AgentIdentity` and check five things: `proof.policy_id == object::id(policy)`, `!policy.revoked`, `!policy.paused`, `proof.agent_id == identity.agent_id`, and `assert_active(identity)`. `proof_is_valid` returns `false` when any check fails. The separate `consume_approval_proof_checked` was removed; policy-free settlement no longer exists. | `266c59e`, settlement re-checks in `fix(hackenproof): bind approval proofs to their policy and identity` |
-| TRSLSCA-2 | Low | `ApprovalProof` now has `store`, and `transfer_approval_proof` moves it out of the minting PTB to the settlement service. | `1591b5b` |
+| TRSLSCA-2 | Low | **Fully resolved (option b).** `ApprovalProof` has `key` without `store` or `drop`, so it is an atomic in-PTB receipt. `transfer_approval_proof` and `expire_approval_proof` were deleted, and the `ApprovalProofExpired` event was removed. The docs no longer describe a transfer-to-settlement or expiry path. | `1591b5b`, deletion in this TRSLSCA-2 change |
 | TRSLSCA-3 | Low | New `paused_by_admin` flag. `unpause_policy_as_owner` aborts with `EPausedByAdmin` when the admin set the pause. `pause_policy_as_owner` also aborts with `EPausedByAdmin`, because re-pausing used to overwrite the flag with `false` and let the owner lift an admin pause. Only the admin cap clears it. | `bd0f52e`, fix in `fix(hackenproof): TRSLSCA-3 - Prevent owner from bypassing admin pause` |
 | TRSLSCA-4 | Low | `check_and_update` fails closed (`EIdentityRequired`) once a policy is bound to an identity. Callers must use `check_and_update_with_identity`, which enforces the kill switch. | `35236d4` |
 | TRSLSCA-5 | None | `record_action` takes `&TxContext` and aborts with `ENotAuthorized` unless the sender is the identity owner or its agent. | `e5273a5` |
@@ -33,6 +33,9 @@ describe this same remediated code.
 - `consume_approval_proof` and `proof_is_valid` now take the policy and the identity
   as their first two arguments. `proof_is_valid` returns `false` when the policy is
   paused or revoked, the identity is revoked, or the proof belongs to another policy.
+- `ApprovalProof` can no longer leave the PTB that mints it, and the mint and the
+  consume must be in the same PTB. `transfer_approval_proof` and
+  `expire_approval_proof` no longer exist.
 - `consume_approval_proof_checked` was removed. Its checks are inside
   `consume_approval_proof`, so there is no policy-free settlement path.
 - `bind_identity` needs the identity owner to be the policy owner.
@@ -41,8 +44,8 @@ describe this same remediated code.
 
 ## Residual notes
 
-- TRSLSCA-1 is fully resolved. The settlement service must pass the live policy and
-  identity to `consume_approval_proof`; it must still compare `proof_amount` and
+- TRSLSCA-1 is fully resolved. The PTB must pass the live policy and identity to
+  `consume_approval_proof`; the caller must still compare `proof_amount` and
   `proof_recipient` with the payment, because the allowlist and the budget are
   checked only at issuance.
 - TRSLSCA-8 uses a rolling ledger, not a prorated carry. The budget is the sum of
@@ -60,15 +63,15 @@ describe this same remediated code.
 
 ## Final test result
 
-`sui move test` → `Test result: OK. Total tests: 56; passed: 56; failed: 0`
+`sui move test` → `Test result: OK. Total tests: 55; passed: 55; failed: 0`
 
 Regression tests: `owner_cannot_overwrite_admin_pause`, `owner_cannot_lift_admin_pause`
 (TRSLSCA-3), `proof_validity_above_cap_aborts`, `proof_validity_zero_aborts`,
 `poc_uncapped_validity_aborts`, `poc_proof_invalid_after_identity_revoke`,
 `checked_consume_blocked_after_identity_revoke`, `checked_consume_happy_path`,
 `checked_consume_blocked_after_owner_pause`,
-`checked_consume_rejects_proof_from_other_policy` (TRSLSCA-1),
-`transfer_approval_proof_moves_object` (TRSLSCA-2),
+`checked_consume_rejects_proof_from_other_policy` (TRSLSCA-1);
+`checked_consume_happy_path` and `generate_proof_happy_path` (TRSLSCA-2),
 `record_action_rejects_stranger`, `record_action_allows_agent` (TRSLSCA-5),
 `check_and_update_rejects_bound_policy` (TRSLSCA-4), `spend_overflow_aborts`
 (TRSLSCA-7), `window_boundary_does_not_double_budget`,
