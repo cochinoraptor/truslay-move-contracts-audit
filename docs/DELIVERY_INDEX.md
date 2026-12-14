@@ -4,17 +4,17 @@ Map of the HackenProof Clause 2.3 deliverables to the files that satisfy them, f
 23112026/01.
 
 Code state: the **`agent_firewall`** package (Move 2024) on branch `remediation/hackenproof-2026`;
-git `HEAD` is `201df6e892dd3206349eeceef7b42e1d28e80d65`, and the audited baseline is `main` at
-`3088b55`. Verified with `sui 1.85.2-e36218779b8c`: build exit 0, 54/54 tests passing.
+git `HEAD` is the tip of that branch (TRSLSCA-1 remediation), and the audited baseline is `main` at
+`3088b55`. Verified with `sui 1.85.2-e36218779b8c`: build exit 0, 56/56 tests passing.
 
 ## 1. Clause 2.3 requirements
 
 | Clause 2.3 requirement | Repository location | What it contains | Status |
 |---|---|---|---|
-| **Subject materials** — the code under review | `sources/` | `agent_identity.move` (365 lines) and `spending_policy.move` (835 lines); `mock_usdc.move` (55 lines) is a test fixture and **out of audit scope**. SHA-256 digests in §3 | Complete |
+| **Subject materials** — the code under review | `sources/` | `agent_identity.move` (365 lines) and `spending_policy.move` (840 lines); `mock_usdc.move` (55 lines) is a test fixture and **out of audit scope**. SHA-256 digests in §3 | Complete |
 | **Business logic** — what the subject is meant to do | `BUSINESS_LOGIC.md` | User flow, business rules, worked examples, platform integration (shared objects and sponsored gas, Circle USDC settlement, six decimals, human-in-the-loop), and an explicit list of what this version does not do | Complete |
-| **Technical documentation** — how the subject works | `SPECIFICATION.md` | Per-function reference for both modules: purpose, constants, abort codes, structs, events, parameters, pre/post-conditions; the two settlement paths; inter-module calls; state invariants; access-control matrix; capability model; shared objects and sponsored transactions; Circle/PTB settlement; gas; upgradeability; dependency table; worked example; known limitations; verification record | Complete, rev. 4.1 |
-| **Tests** — evidence the subject behaves as documented | `tests/` + `docs/TEST_REPORT.md` | 54 Move unit tests (`spending_policy_tests.move` 40, `agent_identity_tests.move` 13, `mock_usdc_tests.move` 1) and the verbatim run: build exit 0, 54 passed / 0 failed, exit 0, with `sui 1.85.2` | Complete |
+| **Technical documentation** — how the subject works | `SPECIFICATION.md` | Per-function reference for both modules: purpose, constants, abort codes, structs, events, parameters, pre/post-conditions; the two settlement paths; inter-module calls; state invariants; access-control matrix; capability model; shared objects and sponsored transactions; Circle/PTB settlement; gas; upgradeability; dependency table; worked example; known limitations; verification record | Complete, rev. 4.2 |
+| **Tests** — evidence the subject behaves as documented | `tests/` + `docs/TEST_REPORT.md` | 56 Move unit tests (`spending_policy_tests.move` 42, `agent_identity_tests.move` 13, `mock_usdc_tests.move` 1) and the verbatim run: build exit 0, 56 passed / 0 failed, exit 0, with `sui 1.85.2` | Complete |
 | **Remediation** — the 10 findings of the Preliminary Report | `REMEDIATION_SUMMARY.md` | One row per finding (TRSLSCA-1 … TRSLSCA-10) with the fix, the commit and the evidence; behaviour notes for integrators; residual notes | Complete, not part of the independent review bundle |
 
 ## 2. Supporting artifacts
@@ -37,13 +37,13 @@ git `HEAD` is `201df6e892dd3206349eeceef7b42e1d28e80d65`, and the audited baseli
 sha256sum sources/*.move     # must print the digests below
 sui --version                # reference run: 1.85.2-e36218779b8c
 sui move build               # exit 0, linter warnings only, 0 errors
-sui move test                # exit 0, 54 passed, 0 failed
+sui move test                # exit 0, 56 passed, 0 failed
 ```
 
 | File | SHA-256 |
 |---|---|
 | `sources/agent_identity.move` | `da4eb4d0019903f758ad0de0cbf069cfe116c46f00def9378f345e3b166dc060` |
-| `sources/spending_policy.move` | `58015a50718cfeea35fcd979c26f123260c721fff5184b48fcf912960683b323` |
+| `sources/spending_policy.move` | `0a3849020ee08b5add8acb233f98133424de7e85d84b981ff2aaac06de56d0bd` |
 | `sources/mock_usdc.move` (fixture) | `7560c8904b581b74305d2d6d0417cdfdbe48cb50923d682cc06af6f7f245bf88` |
 
 ## 4. Documentation status after the final code state
@@ -56,16 +56,17 @@ objects, 23 tests) and would have mis-described the code under review. What chan
 - `evaluate_transfer` → **`check_and_update`**, with its identity-aware sibling
   `check_and_update_with_identity`;
 - new sections for the **`ApprovalProof`** capability (`generate_approval_proof`,
-  `consume_approval_proof`, `consume_approval_proof_checked`, `expire_approval_proof`),
+  `consume_approval_proof`, `expire_approval_proof`), with the policy/identity checks inside
+  `consume_approval_proof` itself (TRSLSCA-1);
   **pause/unpause** (admin and owner paths), **`bind_identity`** and **`remove_recipient`**;
 - **shared objects** and **sponsored transactions** documented as first-class design decisions;
 - the **Circle USDC architecture** stated plainly: the contracts generate authorization, they never
   transfer USDC;
 - the **PTB atomic gate** documented as the only on-chain enforcement, with the proof path as an
   attestation a settlement service chooses to honour;
-- the **rolling 24 h ledger**, the 5-minute proof cap, the checked settlement path and the
-  fail-closed legacy gate documented as the current behaviour;
-- test count **23 → 54** (40 + 13 + 1), and the reference run moved to
+- the **rolling 24 h ledger**, the 5-minute proof cap, the policy/identity re-checks at settlement
+  and the fail-closed legacy gate documented as the current behaviour;
+- test count **23 → 56** (42 + 13 + 1), and the reference run moved to
   `sui 1.85.2-e36218779b8c`.
 
 `docs/TEST_REPORT.md` is authoritative for build and test output; `SPECIFICATION.md` §12 and

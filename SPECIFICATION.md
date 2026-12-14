@@ -2,11 +2,11 @@
 
 **Package:** `agent_firewall`
 **Language:** Sui Move (Move 2024, `edition = "2024.beta"`)
-**Modules:** `sources/agent_identity.move` (345 lines) and `sources/spending_policy.move` (667 lines)
+**Modules:** `sources/agent_identity.move` (365 lines) and `sources/spending_policy.move` (840 lines)
 **Contract reference:** HackenProof Contract No. 23112026/01
 **Client:** Luis Guillermo Sanchez Jaramillo (Truslay, Colombia)
 **Auditor:** hProof OÜ (Estonia), rep. Dmytro Matviiv
-**Verified state:** branch `remediation/hackenproof-2026`, HEAD `201df6e892dd3206349eeceef7b42e1d28e80d65` (`agent_firewall`), build exit 0 and 54/54 tests passing with `sui 1.85.2-e36218779b8c`. The frozen state that was audited is `main` at `3088b55`. This document supersedes revision 3.3, which described the previous `truslay_contracts` source (`evaluate_transfer`, owned objects, 23 tests).
+**Verified state:** branch `remediation/hackenproof-2026`, HEAD at the branch tip (`agent_firewall`, TRSLSCA-1 settlement re-checks), build exit 0 and 56/56 tests passing with `sui 1.85.2-e36218779b8c`. The frozen state that was audited is `main` at `3088b55`. This document supersedes revision 3.3, which described the previous `truslay_contracts` source (`evaluate_transfer`, owned objects, 23 tests).
 
 ---
 
@@ -255,7 +255,7 @@ The identity-aware variant `check_and_update_with_identity` closes the gap on pa
 | `11` | `EIdentityMismatch` | Bound id differs from the supplied identity's, the identity's `agent` is not `policy.agent`, or the proof's `policy_id` / `agent_id` does not match the supplied policy. |
 | `12` | `ETooManyRecipients` | Allowlist already holds `MAX_RECIPIENTS`. |
 | `13` | `EIdentityNotBound` | Proof or identity-aware check on a policy with `identity_bound == false`. |
-| `14` | `EInvalidValidity` | `validity_ms == 0` or `validity_ms > MAX_PROOF_VALIDITY_MS`. |
+| `14` | `EValidityTooLong` | `validity_ms == 0` or `validity_ms > MAX_PROOF_VALIDITY_MS`. |
 | `15` | `EIdentityRequired` | `check_and_update` (non-identity variant) on a policy with `identity_bound == true`; use `check_and_update_with_identity`. |
 | `16` | `ESpendOverflow` | `total_spent` cannot absorb the amount without overflowing `u64`. |
 | `17` | `EIdentityOwnerMismatch` | `bind_identity`: the identity's `owner` is not `policy.owner`. |
@@ -422,27 +422,28 @@ public fun generate_approval_proof<T>(
 
 Runs the same control sequence as `check_and_update_with_identity` (sender, binding, kill switch, policy state, budget, allowlist), debits the window via `validate_and_debit`, increments `policy.nonce`, then builds the proof with `policy_id`, `policy_nonce`, `agent_id = policy.agent_identity_id`, `agent = ctx.sender()`, `amount`, `recipient`, `issued_at_ms = now`, `expires_at_ms = now + validity_ms`. Emits `SpendApproved` then `ApprovalProofIssued`, and returns the proof.
 
-`validity_ms` must be greater than `0` and at most `MAX_PROOF_VALIDITY_MS` (300,000 ms); otherwise the call aborts with `EInvalidValidity`. `now + validity_ms` is an unchecked add (§14.4). Budget spent on an unused or expired proof is not refunded — the policy fails closed instead of returning capacity.
+`validity_ms` must be greater than `0` and at most `MAX_PROOF_VALIDITY_MS` (300,000 ms); otherwise the call aborts with `EValidityTooLong`. `now + validity_ms` is an unchecked add (§14.4). Budget spent on an unused or expired proof is not refunded — the policy fails closed instead of returning capacity.
 
 #### `consume_approval_proof`
 
 ```move
-public fun consume_approval_proof(proof: ApprovalProof, clock: &Clock)
-```
-
-Asserts `clock.timestamp_ms() <= proof.expires_at_ms` (`EProofExpired`), emits `ApprovalProofConsumed { policy_id, proof_id, amount, recipient }`, destructures and `object::delete`s the `UID`. Single use is enforced by the type system: the object is destroyed, so the same proof cannot be presented twice.
-
-It does **not** re-read the policy, re-check the allowlist, or compare the amount with the budget. It is a burn plus an event; a settlement service must verify the proof's fields through the views (`proof_amount`, `proof_recipient`, `proof_policy_id`, `proof_is_valid`) before it honours them (§8).
-
-#### `consume_approval_proof_checked`
-
-```move
-public fun consume_approval_proof_checked<T>(
-    policy: &SpendingPolicy<T>, identity: &AgentIdentity, proof: ApprovalProof, clock: &Clock,
+public fun consume_approval_proof<T>(
+    policy: &SpendingPolicy<T>, identity: &AgentIdentity,
+    proof: ApprovalProof, clock: &Clock,
 )
 ```
 
-Settlement path for when the prover and the settler are different parties. It asserts that the policy is not revoked or paused (`EPolicyRevoked`, `EPolicyPaused`), that the identity is bound to the policy and active (`assert_identity_binding`), that `proof.policy_id` equals `object::id(policy)` and `proof.agent_id` equals `policy.agent_identity_id` (`EIdentityMismatch`), and only then calls `consume_approval_proof`. A proof minted under one policy therefore cannot be settled against a different live policy.
+TRSLSCA-1: settlement re-reads the live state before it burns the proof. It aborts unless all five hold:
+
+1. `proof.policy_id == object::id(policy)` (`EIdentityMismatch`);
+2. `!policy.revoked` (`EPolicyRevoked`);
+3. `!policy.paused` (`EPolicyPaused`);
+4. `proof.agent_id == identity.agent_id` (`EIdentityMismatch`);
+5. the identity is active (`assert_active`, `EAgentRevoked`).
+
+It then asserts `clock.timestamp_ms() <= proof.expires_at_ms` (`EProofExpired`), emits `ApprovalProofConsumed { policy_id, proof_id, amount, recipient }`, destructures and `object::delete`s the `UID`. Single use is enforced by the type system: the object is destroyed, so the same proof cannot be presented twice.
+
+A proof minted before a pause, a policy revoke or an identity revoke therefore cannot be settled after it. The checks do **not** include the allowlist or the budget: those ran at issuance, and the settler must still compare `proof_amount` and `proof_recipient` with the payment (§8).
 
 #### `expire_approval_proof`
 
@@ -464,7 +465,7 @@ The mirror image: asserts `now > expires_at_ms` (`EProofExpired`), emits `Approv
 
 Policy: `max_per_tx`, `max_daily`, `window_spent`, `total_spent`, `agent_of`, `owner_of`, `is_paused`, `is_revoked`, `identity_bound`, `agent_identity_id`, `nonce`, `window_start_ms`, `whitelist` (returns a copy of the vector), `whitelist_contains(&address)`.
 
-Proof: `proof_amount`, `proof_recipient`, `proof_agent_id`, `proof_policy_id`, `proof_expires_at_ms`, `proof_is_valid(&Clock)`.
+Proof: `proof_amount`, `proof_recipient`, `proof_agent_id`, `proof_policy_id`, `proof_expires_at_ms`, `proof_is_valid(&SpendingPolicy<T>, &AgentIdentity, &Clock)` (returns `false` if any TRSLSCA-1 check fails).
 
 Test-only: `mint_admin_for_testing(ctx)`, `share_policy_for_testing<T>(…)` (a thin wrapper over `create_policy`).
 
@@ -528,7 +529,7 @@ This is a **compile-time package dependency**, not a value comparison: a policy 
 
 ## 4. State Invariants
 
-Properties of every reachable state, established by reading the code and exercised by the 54 unit tests (§15).
+Properties of every reachable state, established by reading the code and exercised by the 56 unit tests (§15).
 
 ### 4.1 Invariants that hold
 
@@ -544,7 +545,7 @@ Properties of every reachable state, established by reading the code and exercis
 | **INV-8** | A revoked policy can never spend again. | `revoke` zeroes both limits **and** latches `revoked`; every spend and configuration path asserts `!revoked`. |
 | **INV-9** | A `SpendingPolicy` / `AgentIdentity` can be neither copied nor destroyed, so one creation yields exactly one budget and one identity. | `key` only, no `copy`/`drop`, no destructor outside the module. |
 | **INV-10** | Every identity-aware approval is preceded by `agent_identity::assert_active`. | `assert_identity_binding` is called by `check_and_update_with_identity` and `generate_approval_proof`, and `assert_active` is its last step. |
-| **INV-11** | An `ApprovalProof` authorizes exactly one `(policy, recipient, amount)` pair and can be consumed at most once. | Fields are immutable, `key` without `drop`, and `consume`/`expire` delete the `UID`. `consume_approval_proof_checked` compares the proof's `policy_id` and `agent_id` with the supplied policy. |
+| **INV-11** | An `ApprovalProof` authorizes exactly one `(policy, recipient, amount)` pair and can be consumed at most once. | Fields are immutable, `key` without `drop`, and `consume`/`expire` delete the `UID`. `consume_approval_proof` compares the proof's `policy_id` and `agent_id` with the supplied policy and identity before it burns the proof. |
 | **INV-12** | A failed check leaves the policy untouched (no partial debit, no window roll). | Sui reverts the whole transaction on abort, including the roll and the increments. |
 
 ### 4.2 Boundaries that are **not** invariants
@@ -577,8 +578,8 @@ Authorization is **field-based**, not ownership-based, because both objects are 
 | `spending_policy::bind_identity`, `add_recipient`, `remove_recipient`, `set_limits`, `revoke`, `pause_policy`, `unpause_policy` | `&AdminCap` | cap holder |
 | `spending_policy::pause_policy_as_owner`, `unpause_policy_as_owner` | `ctx.sender() == policy.owner` | policy owner |
 | `spending_policy::check_and_update*`, `generate_approval_proof` | `ctx.sender() == policy.agent` | the agent's operational address |
-| `spending_policy::consume_approval_proof`, `expire_approval_proof` | none — possession of the proof value is the authorization; expiry only | whoever holds the proof |
-| `spending_policy::consume_approval_proof_checked` | none — possession of the proof, plus the supplied policy must be live and its bound identity active and matching the proof | whoever holds the proof |
+| `spending_policy::consume_approval_proof` | none — possession of the proof, plus the supplied policy must be live and match the proof, and its identity must be active and match | whoever holds the proof |
+| `spending_policy::expire_approval_proof` | none — possession of the proof value is the authorization; expiry only | whoever holds the proof |
 | Views | none | anyone |
 
 **Two roles per identity.** `owner` governs (metadata, revocation, penalization); `agent` spends. They may be the same address, and nothing requires them to differ.
@@ -744,7 +745,7 @@ agent_firewall = "0x0"
 | Framework (resolved) | `25e8dad32548bef9386a084f45e5ef233817d81b` (`Move.lock`) |
 | Package address | `0x0` (unpublished) |
 | Build | `sui move build` → exit 0, 20 linter warnings, no errors |
-| Tests | `sui move test` → `Test result: OK. Total tests: 54; passed: 54; failed: 0`, exit 0 |
+| Tests | `sui move test` → `Test result: OK. Total tests: 56; passed: 56; failed: 0`, exit 0 |
 
 Warnings are style-only (with one informational note) and none was fixed (the code is frozen): `WC02021` duplicate alias ×12, `WC09001` unused alias ×4, `WC09002` unused parameter (`bind_identity`'s `ctx`) ×1, `WSL02003` custom transfer/share/freeze policy on `transfer_approval_proof` ×1, `WC04037` deprecated `coin::create_currency` in `mock_usdc` ×1, `WC09011` unused constant (`ENotAdmin`) ×1.
 
@@ -804,9 +805,9 @@ let proof = spending_policy::generate_approval_proof<USDC>(
     $policy, $identity, 12_000_000, @0xPAYEE, 300_000, @0x6, ctx,
 );
 
-// Off-chain settlement service: burns the proof with the checked path, which
-// binds proof.policy_id and proof.agent_id to the supplied policy and identity.
-spending_policy::consume_approval_proof_checked<USDC>($policy, $identity, proof, @0x6);
+// Off-chain settlement service: burns the proof. The call re-checks
+// proof.policy_id, proof.agent_id, and that the policy is live and the identity active.
+spending_policy::consume_approval_proof<USDC>($policy, $identity, proof, @0x6);
 ```
 
 ### 13.4 Incident response
@@ -844,7 +845,7 @@ This version stores no API-key hash: identity is `owner` + `agent` addresses onl
 
 - The daily limit is a strict rolling 24 h window: every spend counts for 24 h and then stops counting, so no set of spends less than 24 h apart can exceed `max_daily`.
 - `now + validity_ms` is an unchecked `u64` addition; it overflows only after ~584 million years of clock time.
-- `validity_ms = 0` produces a proof that is already expired at settlement, burning its budget.
+- `validity_ms = 0` is rejected at generation (`EValidityTooLong`), so a proof that is expired at issuance cannot be minted.
 - `set_limits` can lower `max_daily` below the current `window_spent`; the policy then cannot spend until the window rolls. That is a fail-closed state, not a bypass, but it is a configuration footgun.
 
 ### 14.5 Two kill switches, two scopes
@@ -868,7 +869,7 @@ Nothing constrains who holds either `AdminCap`, how many exist, or whether the `
 | Element | Count | Where documented |
 |---|---|---|
 | `agent_identity` public functions | 21 (incl. 2 `#[test_only]`) | §1.6–§1.8 |
-| `spending_policy` public functions | 40 (incl. 3 `#[test_only]`) | §2.6–§2.11 |
+| `spending_policy` public functions | 39 (incl. 3 `#[test_only]`) | §2.6–§2.11 |
 | Private helpers | 6 (`is_valid_metadata`, `validate_and_debit`, `assert_identity_binding`, `pause_internal`, `roll_window`, `record_spend`) | §2.10, §1.8 |
 | Structs | 8 (2 caps, registry, identity, policy, `SpendEntry`, proof, 1 mock fixture) | §1.4, §2.4 |
 | Events | 17 (5 + 12) | §1.5, §2.5 |
@@ -879,18 +880,18 @@ Nothing constrains who holds either `AdminCap`, how many exist, or whether the `
 
 | File | Tests | Covers |
 |---|---|---|
-| `tests/spending_policy_tests.move` | 40 | happy path, sender gate, per-tx and daily limits, zero amount, allowlist (enforcement, empty list, add + dedupe), 24 h boundary, revoke (blocking, irreversibility), pause/unpause (admin and owner), stranger rejected, `set_limits` validation, proof happy path, proof requires binding, proof blocked after identity revocation, expired proof, paused policy issues no proof, identity-aware check after revocation, TRSLSCA-1 validity cap and checked consume (happy path, owner pause, identity revoke, proof from another policy), TRSLSCA-2 transfer, TRSLSCA-3 admin-pause latch, TRSLSCA-4 bound-policy refusal, TRSLSCA-7 overflow, TRSLSCA-8 rolling-window cases, TRSLSCA-9 binding checks |
+| `tests/spending_policy_tests.move` | 42 | happy path, sender gate, per-tx and daily limits, zero amount, allowlist (enforcement, empty list, add + dedupe), 24 h boundary, revoke (blocking, irreversibility), pause/unpause (admin and owner), stranger rejected, `set_limits` validation, proof happy path, proof requires binding, proof blocked after identity revocation, expired proof, paused policy issues no proof, identity-aware check after revocation, TRSLSCA-1 validity cap, settlement re-checks (happy path, owner pause, identity revoke, proof from another policy) and the two path-freeze PoCs (uncapped validity, revoked identity), TRSLSCA-2 transfer, TRSLSCA-3 admin-pause latch, TRSLSCA-4 bound-policy refusal, TRSLSCA-7 overflow, TRSLSCA-8 rolling-window cases, TRSLSCA-9 binding checks |
 | `tests/agent_identity_tests.move` | 13 | sequential ids, owner/agent/metadata recorded, zero agent address, empty metadata, metadata rotation, reputation accrual, governor penalty via cap, penalty floor at zero, revoke idempotence, `assert_active` after revoke, `record_action` after revoke, `update_metadata` after revoke, owner-path revocation rejects a stranger |
 | `tests/mock_usdc_tests.move` | 1 | TRSLSCA-10: `init` freezes `CoinMetadata` and `TreasuryCap`; supply starts at zero |
-| **Total** | **54** | public API only; no module internals are poked |
+| **Total** | **56** | public API only; no module internals are poked |
 
 ### 15.3 Gaps
 
 - Events are not asserted (no event store in `sui::test_scenario`).
-- No fuzzing, property-based testing or gas metering; §4 is argued by inspection plus the 54 tests.
+- No fuzzing, property-based testing or gas metering; §4 is argued by inspection plus the 56 tests.
 - Nothing is exercised against a published package (`0x0`) or real Circle USDC; the currency is the `MOCK_USDC` fixture.
 - The `ApprovalProof` settlement flow is tested up to consumption; no test moves real funds.
 
 ---
 
-*Document version 4.1 — aligned with the remediated `remediation/hackenproof-2026` branch at `201df6e` (package rename, `check_and_update` and `check_and_update_with_identity` in place of `evaluate_transfer`, the `ApprovalProof` capability system with the checked settlement path, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle settlement model, rolling 24 h ledger, 54 tests verified with `sui 1.85.2-e36218779b8c`). Supersedes rev. 3.3, which described `truslay_contracts` at commit `2309caf`. Prepared for HackenProof Contract No. 23112026/01.*
+*Document version 4.2 — aligned with the remediated `remediation/hackenproof-2026` branch at its tip (package rename, `check_and_update` and `check_and_update_with_identity` in place of `evaluate_transfer`, the `ApprovalProof` capability system with policy/identity re-checks at settlement, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle settlement model, rolling 24 h ledger, 56 tests verified with `sui 1.85.2-e36218779b8c`). Supersedes rev. 3.3, which described `truslay_contracts` at commit `2309caf`. Prepared for HackenProof Contract No. 23112026/01.*

@@ -1,10 +1,10 @@
 # HackenProof Remediation — Preliminary Report 11.12.2026
 
-Branch: `remediation/hackenproof-2026`, HEAD `201df6e`
+Branch: `remediation/hackenproof-2026`, HEAD at the branch tip
 Base commit: `3088b55` (frozen state that was audited)
 Scope: Truslay Move contracts (`agent_firewall`)
 
-All 10 findings are addressed. The test suite has 54 tests, and all 54 pass on the
+All 10 findings are resolved. The test suite has 56 tests, and all 56 pass on the
 branch head. The other artifacts (README, SPECIFICATION, BUSINESS_LOGIC, DELIVERY_CHECKLIST, docs/)
 describe this same remediated code.
 
@@ -12,7 +12,7 @@ describe this same remediated code.
 
 | ID | Severity | Fix | Commit |
 | --- | --- | --- | --- |
-| TRSLSCA-1 | Medium | Proof lifetime is capped at `MAX_PROOF_VALIDITY_MS` (5 min). New `consume_approval_proof_checked` re-checks the policy and the identity kill switch at settlement, and asserts that the proof's `policy_id` and `agent_id` match the supplied policy (`EIdentityMismatch`). | `266c59e`, binding checks in `fix(hackenproof): bind approval proofs to their policy and identity` |
+| TRSLSCA-1 | Medium | **Fully resolved.** The proof lifetime is capped at `MAX_PROOF_VALIDITY_MS` (300,000 ms = 5 min); a request outside `0 < validity_ms <= 300,000` aborts with `EValidityTooLong` (14). `consume_approval_proof` and `proof_is_valid` now take `&SpendingPolicy<T>` and `&AgentIdentity` and check five things: `proof.policy_id == object::id(policy)`, `!policy.revoked`, `!policy.paused`, `proof.agent_id == identity.agent_id`, and `assert_active(identity)`. `proof_is_valid` returns `false` when any check fails. The separate `consume_approval_proof_checked` was removed; policy-free settlement no longer exists. | `266c59e`, settlement re-checks in `fix(hackenproof): bind approval proofs to their policy and identity` |
 | TRSLSCA-2 | Low | `ApprovalProof` now has `store`, and `transfer_approval_proof` moves it out of the minting PTB to the settlement service. | `1591b5b` |
 | TRSLSCA-3 | Low | New `paused_by_admin` flag. `unpause_policy_as_owner` aborts with `EPausedByAdmin` when the admin set the pause. `pause_policy_as_owner` also aborts with `EPausedByAdmin`, because re-pausing used to overwrite the flag with `false` and let the owner lift an admin pause. Only the admin cap clears it. | `bd0f52e`, fix in `fix(hackenproof): TRSLSCA-3 - Prevent owner from bypassing admin pause` |
 | TRSLSCA-4 | Low | `check_and_update` fails closed (`EIdentityRequired`) once a policy is bound to an identity. Callers must use `check_and_update_with_identity`, which enforces the kill switch. | `35236d4` |
@@ -28,17 +28,23 @@ describe this same remediated code.
 - `agent_identity::record_action` has one new argument: `ctx: &TxContext`.
 - `spending_policy::check_and_update` reverts on a policy that is bound to an
   identity. Use `check_and_update_with_identity` for those policies.
-- `generate_approval_proof` rejects `validity_ms` of 0 or above 300,000 ms.
+- `generate_approval_proof` rejects `validity_ms` of 0 or above 300,000 ms with
+  `EValidityTooLong` (the old name `EInvalidValidity` is gone; the number is still 14).
+- `consume_approval_proof` and `proof_is_valid` now take the policy and the identity
+  as their first two arguments. `proof_is_valid` returns `false` when the policy is
+  paused or revoked, the identity is revoked, or the proof belongs to another policy.
+- `consume_approval_proof_checked` was removed. Its checks are inside
+  `consume_approval_proof`, so there is no policy-free settlement path.
 - `bind_identity` needs the identity owner to be the policy owner.
 - `mock_usdc` no longer mints after `init`; a demo that needs supply must use its
   own test coin.
 
 ## Residual notes
 
-- TRSLSCA-1 needs the settlement service to call `consume_approval_proof_checked`
-  (policy and identity supplied) instead of `consume_approval_proof`. The checked
-  path rejects a proof from another policy or identity, so a proof cannot be
-  replayed against a different live policy.
+- TRSLSCA-1 is fully resolved. The settlement service must pass the live policy and
+  identity to `consume_approval_proof`; it must still compare `proof_amount` and
+  `proof_recipient` with the payment, because the allowlist and the budget are
+  checked only at issuance.
 - TRSLSCA-8 uses a rolling ledger, not a prorated carry. The budget is the sum of
   every spend whose timestamp is inside `(now - 24h, now]`, and a spend stops
   counting exactly 24h after it happens. Enforced limit: no set of spends less
@@ -54,10 +60,11 @@ describe this same remediated code.
 
 ## Final test result
 
-`sui move test` → `Test result: OK. Total tests: 54; passed: 54; failed: 0`
+`sui move test` → `Test result: OK. Total tests: 56; passed: 56; failed: 0`
 
 Regression tests: `owner_cannot_overwrite_admin_pause`, `owner_cannot_lift_admin_pause`
 (TRSLSCA-3), `proof_validity_above_cap_aborts`, `proof_validity_zero_aborts`,
+`poc_uncapped_validity_aborts`, `poc_proof_invalid_after_identity_revoke`,
 `checked_consume_blocked_after_identity_revoke`, `checked_consume_happy_path`,
 `checked_consume_blocked_after_owner_pause`,
 `checked_consume_rejects_proof_from_other_policy` (TRSLSCA-1),

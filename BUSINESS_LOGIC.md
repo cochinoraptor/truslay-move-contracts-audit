@@ -75,7 +75,7 @@ Each recipient is added by the company's capability. The list is capped at 128 p
 Two paths, chosen by the integration:
 
 - **Atomic gate.** `check_and_update_with_identity` runs in the *same transaction* as the USDC split and transfer. It checks the caller is the agent, the policy is neither paused nor revoked, the identity is bound and active, the amount is positive and within both limits, and the payee is on the list. If any check fails the whole transaction reverts — the payment cannot happen. The legacy `check_and_update` now refuses to run once the policy is bound to an identity (`EIdentityRequired`), so it cannot skip the kill switch.
-- **Approval proof (Circle / external settlement).** `generate_approval_proof` runs the same checks and mints an `ApprovalProof` object with a lifetime of at most 5 minutes. The budget is charged at that moment. A settlement service can require this proof before releasing funds, and burns it with `consume_approval_proof_checked`, which also checks that the proof belongs to the supplied policy and its bound identity. The plain `consume_approval_proof` only checks expiry.
+- **Approval proof (Circle / external settlement).** `generate_approval_proof` runs the same checks and mints an `ApprovalProof` object with a lifetime of at most 5 minutes. The budget is charged at that moment. A settlement service can require this proof before releasing funds, and burns it with `consume_approval_proof`, which takes the policy and the identity and checks that the proof belongs to that policy, the policy is not paused or revoked, and the identity is active. `proof_is_valid` applies the same checks and returns true or false.
 
 ### Step 6 — The daily budget rolls
 
@@ -91,7 +91,7 @@ Three levels of stop exist, and they are different on purpose:
 | `revoke` (policy) | **No** | Zeroes both limits and latches the policy; nothing can restore it. |
 | `revoke_agent` / `revoke_agent_as_owner` (identity) | **No** | The identity is marked revoked; every identity-aware approval path aborts. |
 
-**Important, stated plainly:** the identity kill switch reaches `check_and_update_with_identity`, `generate_approval_proof`, `consume_approval_proof_checked` and `bind_identity`. The legacy `check_and_update` does not take the identity, but it now aborts (`EIdentityRequired`) on any policy that is bound, so a bound policy cannot spend through it. A policy that is never bound to an identity has no identity to revoke; keep unbound policies out of production.
+**Important, stated plainly:** the identity kill switch reaches `check_and_update_with_identity`, `generate_approval_proof`, `consume_approval_proof` and `bind_identity`. The legacy `check_and_update` does not take the identity, but it now aborts (`EIdentityRequired`) on any policy that is bound, so a bound policy cannot spend through it. A policy that is never bound to an identity has no identity to revoke; keep unbound policies out of production.
 
 ---
 
@@ -147,7 +147,7 @@ A freelancer leaves the team: the studio **removes** that address from the list,
 
 From the company's point of view, the console shows which agents exist, which are active, what each policy allows, how much has been spent in the current window, and every payee. The console reads this from the public chain record; it cannot change it.
 
-**Stated plainly:** the contract authorizes and counts; it does not move USDC. On the atomic path the guarantee is same-transaction atomicity. On the proof path the guarantee is that a proof exists only if the controls passed and can be consumed only once. The settlement service must call `consume_approval_proof_checked` to bind the proof to the policy and identity, and must still check the proof's amount and recipient before moving funds.
+**Stated plainly:** the contract authorizes and counts; it does not move USDC. On the atomic path the guarantee is same-transaction atomicity. On the proof path the guarantee is that a proof exists only if the controls passed and can be consumed only once. The settlement service must pass the policy and identity to `consume_approval_proof`, which refuses a proof from another policy or a revoked identity, and must still check the proof's amount and recipient before moving funds.
 
 ---
 
@@ -212,7 +212,7 @@ Written for the audit sponsor and for operations, so no one assumes a guarantee 
 | Not provided | Consequence in practice |
 |---|---|
 | **An unbound policy has no identity** | `check_and_update` fails closed once a policy is bound (`EIdentityRequired`). A policy that is never bound never consults an identity, so bind every production policy and use `check_and_update_with_identity`. |
-| **A proof is not a Circle-verified signature** | Sui has no ERC-20 allowance and Circle's USDC exposes no `approve`. The proof is honoured only by a settlement service that chooses to check it and calls `consume_approval_proof_checked`. |
+| **A proof is not a Circle-verified signature** | Sui has no ERC-20 allowance and Circle's USDC exposes no `approve`. The proof is honoured only by a settlement service that chooses to check it and calls `consume_approval_proof` with the policy and identity. |
 | **Reputation is self-reported** | Only the identity's owner or its agent may call `record_action`, so no third party can inflate the score. The score is still self-reported and is corrected only by the admin's `penalize`. |
 | **No refund for an unused proof** | The budget is charged at issuance; an abandoned or expired proof burns that window capacity. Fail-closed by design. |
 | **No key rotation in place** | The agent address is immutable; rotation means a new identity and a new policy. |
@@ -223,4 +223,4 @@ None of this is hidden in the code: every gap above is the absence of a feature 
 
 ---
 
-*Document version 2.1 — aligned with the remediated `remediation/hackenproof-2026` branch at `201df6e`: two settlement paths, `ApprovalProof` capability with the checked settlement path, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle USDC settlement, rolling 24 h budget, 54 tests verified with `sui 1.85.2`. Supersedes rev. 1.2, which described `truslay_contracts` and `evaluate_transfer`. Prepared for HackenProof Contract No. 23112026/01.*
+*Document version 2.2 — aligned with the remediated `remediation/hackenproof-2026` branch at its tip: two settlement paths, `ApprovalProof` capability with policy/identity re-checks at settlement, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle USDC settlement, rolling 24 h budget, 56 tests verified with `sui 1.85.2`. Supersedes rev. 1.2, which described `truslay_contracts` and `evaluate_transfer`. Prepared for HackenProof Contract No. 23112026/01.*

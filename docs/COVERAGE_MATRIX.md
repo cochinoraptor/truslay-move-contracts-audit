@@ -4,9 +4,8 @@ Every security-relevant edge case in the two audited modules, the test that exer
 justification for why it cannot be exercised by a Move unit test. Test names are the exact functions
 in `tests/`; results are in [`TEST_REPORT.md`](TEST_REPORT.md).
 
-Code state: remediated `agent_firewall` package on branch `remediation/hackenproof-2026`, HEAD
-`201df6e892dd3206349eeceef7b42e1d28e80d65`. Reference run: `sui 1.85.2-e36218779b8c`,
-**54 tests passed, 0 failed**, build exit 0.
+Code state: remediated `agent_firewall` package on branch `remediation/hackenproof-2026`, at the
+branch tip. Reference run: `sui 1.85.2-e36218779b8c`, **56 tests passed, 0 failed**, build exit 0.
 
 ## 1. Spending policy — limits and the atomic gate
 
@@ -56,19 +55,23 @@ Code state: remediated `agent_firewall` package on branch `remediation/hackenpro
 | 28 | Consume an expired proof | Abort `EProofExpired` (10); object not burned | Tested | `expired_proof_cannot_be_consumed` |
 | 29 | Consume the same proof twice | Impossible: `consume_approval_proof` takes the proof by value and deletes the `UID` | Type-level, not runtime | — (guaranteed by `ApprovalProof` having `key` without `copy`) |
 | 30 | `expire_approval_proof` after expiry / before expiry | Burns the object after expiry; aborts `EProofExpired` while still valid | **Not tested** | Gap G5 |
-| 31 | `validity_ms = 0` or above the 5-minute cap | Abort `EInvalidValidity` (14) at generation; no budget is debited | Tested | `proof_validity_zero_aborts`, `proof_validity_above_cap_aborts` |
+| 31 | `validity_ms = 0` or above the 5-minute cap | Abort `EValidityTooLong` (14) at generation; no budget is debited | Tested | `proof_validity_zero_aborts`, `proof_validity_above_cap_aborts`, `poc_uncapped_validity_aborts` |
 | 32 | Unused proof: budget refund | **No refund** — fails closed; the window keeps the charge | Documented behaviour (`SPECIFICATION.md` §2.9) | — |
-| 33 | Proof transferred to a settlement service and consumed by it | Allowed: possession is the authorization; the checked path re-checks the policy and identity | Tested | `transfer_approval_proof_moves_object` |
+| 33 | Proof transferred to a settlement service and consumed by it | Allowed: possession is the authorization; `consume_approval_proof` re-checks the policy and identity | Tested | `transfer_approval_proof_moves_object` |
 
-### 2.1 Checked settlement (TRSLSCA-1)
+### 2.1 Settlement re-checks (TRSLSCA-1)
+
+`consume_approval_proof` and `proof_is_valid` take the policy and the identity, not only the proof.
 
 | # | Edge case | Expected behaviour | Coverage | Test |
 |---|---|---|---|---|
-| C1 | Checked consume while the policy is live and the bound identity is active | Proof burned; settlement succeeds | **Tested** | `checked_consume_happy_path` |
-| C2 | Proof issued, then the policy is paused by the owner, then checked consume | Abort `EPolicyPaused` (5) | **Tested** | `checked_consume_blocked_after_owner_pause` |
-| C3 | Proof issued and handed over, then the identity is revoked, then checked consume | Abort `EAgentRevoked` (2) | **Tested** | `checked_consume_blocked_after_identity_revoke` |
+| C1 | Consume while the policy is live and the bound identity is active | Proof burned; settlement succeeds | **Tested** | `checked_consume_happy_path` |
+| C2 | Proof issued, then the policy is paused by the owner, then consume | Abort `EPolicyPaused` (5) | **Tested** | `checked_consume_blocked_after_owner_pause` |
+| C3 | Proof issued and handed over, then the identity is revoked, then consume | Abort `EAgentRevoked` (2) | **Tested** | `checked_consume_blocked_after_identity_revoke`, `poc_proof_invalid_after_identity_revoke` |
 | C4 | Proof minted under policy A, settled against a different live policy B bound to the same identity | Abort `EIdentityMismatch` (11) on `proof.policy_id` | **Tested** | `checked_consume_rejects_proof_from_other_policy` |
-| C5 | Proof whose `agent_id` differs from `policy.agent_identity_id` | Abort `EIdentityMismatch` (11) | Covered by the same assertion; no dedicated test | `checked_consume_rejects_proof_from_other_policy` (policy check) |
+| C5 | Proof whose `agent_id` differs from the supplied identity's `agent_id` | Abort `EIdentityMismatch` (11) | Covered by the same assertion; no dedicated test | `checked_consume_rejects_proof_from_other_policy` (policy check) |
+| C6 | `validity_ms = u64::MAX - now` (the HackenProof PoC) | Abort `EValidityTooLong` (14); no proof, no debit | **Tested** | `poc_uncapped_validity_aborts` |
+| C7 | `proof_is_valid` after the identity is revoked, while the window is open | Returns `false` | **Tested** | `poc_proof_invalid_after_identity_revoke` |
 
 ## 3. Agent identity
 
@@ -99,7 +102,7 @@ Code state: remediated `agent_firewall` package on branch `remediation/hackenpro
 | `check_and_update` takes no identity; it fails closed (`EIdentityRequired`, 15) once a policy is bound, so an unbound policy is the only one that can use it | **Fail-closed guard on bound policies**; unbound policies are an integration choice | `SPECIFICATION.md` §14.5 |
 | `record_action` requires the identity owner or its agent, so no third party can inflate reputation; the score stays self-reported | **Closed by the sender check** | `SPECIFICATION.md` §14.2 |
 | `ApprovalProof` is an internal capability, not a Circle-verified signature; only the same-PTB gate is an on-chain restriction | **Known** | `SPECIFICATION.md` §8, §14.1 |
-| `consume_approval_proof` checks only expiry; the policy and identity are checked only by `consume_approval_proof_checked` | **Known; integration requirement** | `SPECIFICATION.md` §2.9, §14.1 |
+| `consume_approval_proof` re-checks the policy and identity, but not the allowlist or the budget; the settler must compare `proof_amount` and `proof_recipient` | **Known; integration requirement** | `SPECIFICATION.md` §2.9, §8, §14.1 |
 | `window_start_ms + DAY_MS` and `now + validity_ms` unchecked (unreachable overflow) | **Known, unreachable** | `SPECIFICATION.md` §14.4 |
 | `ENotAdmin` constant unused | Cosmetic, compiler warning `WC09011` | `SPECIFICATION.md` §1.3 |
 | Events not asserted by any test | `sui::test_scenario` exposes no event store | §7 below |
@@ -110,7 +113,7 @@ Code state: remediated `agent_firewall` package on branch `remediation/hackenpro
 |---|---|---|
 | **Reentrancy** | **N/A** | Move has no external calls, no dynamic dispatch, no fallback and no callbacks. A PTB can compose calls, but a transaction is atomic and cannot interleave with itself. The closest relative — approval separated from payment — is addressed by the same-PTB gate (`check_and_update`) and the single-use `ApprovalProof`. |
 | **Signature replay** | **N/A** | The package verifies no signature, nonce or digest of its own; transaction authenticity is Sui's ed25519 scheme with built-in replay protection. `ApprovalProof` is consumed by value, not by signature. |
-| **Proof replay across policies or identities** | **Covered by tests** | `consume_approval_proof_checked` compares `proof.policy_id` and `proof.agent_id` with the supplied policy (case C4). The plain consume path does not; that is documented as an integration requirement. |
+| **Proof replay across policies or identities** | **Covered by tests** | `consume_approval_proof` compares `proof.policy_id` and `proof.agent_id` with the supplied policy and identity (cases C4, C5). There is no unchecked consume path. |
 | **Integer overflow / underflow** | **Covered** | All arithmetic is `u64` and subtraction-based (`max_daily - window_spent`, saturating `penalize`), with an explicit guard on `total_spent` (`ESpendOverflow`). The two unchecked additions are unreachable (`SPECIFICATION.md` §14.4). |
 | **Access control bypass** | **Covered by tests** | Cases 2, 10, 20, 21, 25, 26, 36, 43–46, plus C2–C4 and `bind_identity_rejects_foreign_owner` / `bind_identity_rejects_second_identity`. |
 | **Denial of service by unbounded work** | **Covered by construction** | Allowlist capped at 128; metadata capped at 512 bytes; the spend ledger is capped at 64 entries. `record_action`'s `kind` string is unbounded but caller-paid and limited to the identity owner or agent. |
@@ -132,7 +135,7 @@ Code state: remediated `agent_firewall` package on branch `remediation/hackenpro
 | G3 | Zero-address paths untested | `EZeroAddress` guards recipient and agent fields | `create_policy` with `@0x0`; `add_recipient(@0x0)` |
 | G4 | `set_limits` below `window_spent` untested | Documents the fail-closed state after a limit cut | spend 100, `set_limits(50, 50)`, expect `EExceedsDaily` |
 | G5 | `expire_approval_proof` untested | The expiry sweep is the only way to reclaim proof objects | generate with 1 ms validity, advance clock, expire; and expect `EProofExpired` before expiry |
-| G6 | ~~`validity_ms = 0` untested~~ | **Closed**: `proof_validity_zero_aborts` asserts `EInvalidValidity` | — |
+| G6 | ~~`validity_ms = 0` untested~~ | **Closed**: `proof_validity_zero_aborts` asserts `EValidityTooLong` | — |
 | G7 | Settlement-side verification untested | The proof is only as strong as the consumer's checks | integration test outside the package |
 | G8 | Oversized metadata untested | Only the empty case is asserted | 513-byte `String` |
 | G9 | `bind_identity` on a revoked identity untested | The kill switch at binding time | revoke identity, then bind, expect `EAgentRevoked` |
@@ -141,9 +144,10 @@ Code state: remediated `agent_firewall` package on branch `remediation/hackenpro
 
 ## 8. Summary
 
-- **54 tests run**, all passing: 40 in the policy suite, 13 in the identity suite, 1 in the mock
+- **56 tests run**, all passing: 42 in the policy suite, 13 in the identity suite, 1 in the mock
   currency suite.
-- **The remediation paths are covered**: checked settlement and the 5-minute cap (TRSLSCA-1), proof
+- **The remediation paths are covered**: the settlement re-checks, the two path-freeze PoCs and the
+  5-minute cap (TRSLSCA-1), proof
   hand-off (TRSLSCA-2), the admin-pause latch (TRSLSCA-3), the fail-closed legacy gate (TRSLSCA-4),
   the sender check on `record_action` (TRSLSCA-5), the overflow guard (TRSLSCA-7), the rolling window
   and its boundary bypass (TRSLSCA-8), binding checks (TRSLSCA-9) and the frozen mock handles
@@ -157,7 +161,7 @@ Code state: remediated `agent_firewall` package on branch `remediation/hackenpro
 
 | Finding | Path | Tests |
 |---|---|---|
-| TRSLSCA-1 | Proof TTL cap (5 min) and checked settlement binding | `proof_validity_zero_aborts`, `proof_validity_above_cap_aborts`, `checked_consume_happy_path`, `checked_consume_blocked_after_owner_pause`, `checked_consume_blocked_after_identity_revoke`, `checked_consume_rejects_proof_from_other_policy` |
+| TRSLSCA-1 | Proof TTL cap (5 min) and policy/identity binding at settlement | `proof_validity_zero_aborts`, `proof_validity_above_cap_aborts`, `poc_uncapped_validity_aborts`, `poc_proof_invalid_after_identity_revoke`, `checked_consume_happy_path`, `checked_consume_blocked_after_owner_pause`, `checked_consume_blocked_after_identity_revoke`, `checked_consume_rejects_proof_from_other_policy` |
 | TRSLSCA-2 | Proof leaves the minting PTB | `transfer_approval_proof_moves_object` |
 | TRSLSCA-3 | Owner cannot overwrite or lift an admin pause | `owner_cannot_overwrite_admin_pause`, `owner_cannot_lift_admin_pause` |
 | TRSLSCA-4 | Legacy gate fails closed on a bound policy | `check_and_update_rejects_bound_policy` |

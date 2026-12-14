@@ -48,8 +48,8 @@ path the payment can be forced through:
 - **With an approval proof**, nothing on-chain requires the settlement service to have checked the
   proof, and nothing proves that the amount anchored equals the amount authorized. The proof is an
   attestation the consumer must verify (`proof_amount`, `proof_recipient`, `proof_policy_id`,
-  `proof_is_valid`) and then burn with `consume_approval_proof_checked`, which also binds the proof to
-  the supplied policy and its active identity.
+  `proof_is_valid`) and then burn with `consume_approval_proof`, which also checks that the proof
+  belongs to the supplied policy and that its bound identity is active.
 
 So Layer 7 anchoring is an **enforcement guarantee** only on the atomic path, and an **evidence
 trail** on the proof path. An integrator must not use a proof to justify skipping the atomic gate

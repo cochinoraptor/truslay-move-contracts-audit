@@ -4,8 +4,8 @@
 **Purpose:** record every logic bug, security risk and code smell raised during documentation QA, and
 their status in the final `agent_firewall` code, so the team has a remediation backlog.
 **Contract reference:** HackenProof Contract No. 23112026/01.
-**Code state:** the `agent_firewall` package on branch `remediation/hackenproof-2026`, git `HEAD`
-`201df6e`; the audited baseline is `main` at `3088b55`. Build exit 0, 54/54 tests passing with
+**Code state:** the `agent_firewall` package on branch `remediation/hackenproof-2026`, at the branch
+tip; the audited baseline is `main` at `3088b55`. Build exit 0, 56/56 tests passing with
 `sui 1.85.2-e36218779b8c`.
 
 These findings were raised against the **previous** source (`truslay_contracts`, 211/105 lines,
@@ -18,7 +18,7 @@ entry below states the original issue, its status now, and the code that decides
 
 | ID | Original issue | Severity then | Status now | Decided by |
 |---|---|---|---|---|
-| INT-001 | Revocation was never enforced on the policy path | HIGH | **Resolved** | `assert_identity_binding` → `agent_identity::assert_active` in `check_and_update_with_identity`, `generate_approval_proof` and `consume_approval_proof_checked`; `check_and_update` now fails closed (`EIdentityRequired`) on a bound policy |
+| INT-001 | Revocation was never enforced on the policy path | HIGH | **Resolved** | `assert_identity_binding` → `agent_identity::assert_active` in `check_and_update_with_identity`, `generate_approval_proof`, `consume_approval_proof` and `proof_is_valid`; `check_and_update` now fails closed (`EIdentityRequired`) on a bound policy |
 | INT-002 | Approval was not bound to the payment (no hot potato) | HIGH | **Resolved for the atomic path; mitigated for proofs** | Same-PTB `check_and_update` + transfer; `ApprovalProof` (`key`, no `drop`, single use) |
 | INT-003 | No on-chain emergency stop | HIGH | **Resolved** | `pause_policy`, `pause_policy_as_owner`, `unpause_policy(_as_owner)`, `revoke`, `set_limits` |
 | INT-004 | The agent key could not call the approval path | HIGH | **Resolved** | Policy is shared; `ctx.sender() == policy.agent` |
@@ -143,7 +143,7 @@ exact ledger denies. Closed as TRSLSCA-8.
 
 `now + validity_ms` is an unchecked `u64` addition, unreachable for ~584 million years of clock time
 and bounded in practice by `MAX_PROOF_VALIDITY_MS` (300,000 ms). `validity_ms` of 0 or above the cap
-is rejected with `EInvalidValidity`, so a proof that is expired at issuance cannot be minted.
+is rejected with `EValidityTooLong`, so a proof that is expired at issuance cannot be minted.
 
 ### INT-013 — irreversibility is deliberate
 
@@ -184,7 +184,7 @@ mainnet: move both caps to a multisig, decide the upgrade policy, and publish th
 
 ## 4. Test coverage gaps that belong to this register
 
-The suite is 54/54 green, but nine branches are still untested; the list with suggested tests is the
+The suite is 56/56 green, but nine branches are still untested; the list with suggested tests is the
 G1–G10 register in [`docs/COVERAGE_MATRIX.md`](docs/COVERAGE_MATRIX.md) §7 (G6 is closed). The
 highest-value three: `remove_recipient` (G1), `MAX_RECIPIENTS` (G2) and `expire_approval_proof` (G5).
 The ledger merge at 64 entries is gap W-1 in the same file.
@@ -198,7 +198,7 @@ The ledger merge at 64 entries is gap W-1 in the same file.
    again.
 2. **Decide the governance disposition** (INT-018) — caps to a multisig, upgrade policy fixed.
 3. **State the settlement contract for proofs** (INT-017) — the consumer must call
-   `consume_approval_proof_checked` and check `proof_amount` / `proof_recipient`, and must not replace
+   `consume_approval_proof` and check `proof_amount` / `proof_recipient`, and must not replace
    the atomic gate.
 4. **Close the nine open test gaps** (G1–G5, G7–G10, W-1) and add event assertions in an integration
    test.
@@ -206,7 +206,7 @@ The ledger merge at 64 entries is gap W-1 in the same file.
 
 ---
 
-*Internal document, version 2.1 — aligned with the remediated `agent_firewall` code at `201df6e`:
+*Internal document, version 2.2 — aligned with the remediated `agent_firewall` code at the branch tip:
 status of the 15 original findings plus three raised by the rewrite (`record_action` permissionless,
 `ApprovalProof` not Circle-verified, governance/upgrade surface). Baseline rev. 1.1 described
 `truslay_contracts` at `2309caf`. Companion to `SPECIFICATION.md` §4, §5, §6, §8 and §14 and to
