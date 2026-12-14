@@ -64,7 +64,7 @@ A new policy starts with an **empty list of allowed recipients**, and an empty l
 
 ### Step 3 — The company links the policy to the identity
 
-`bind_identity` stores the identity's number in the policy and refuses if the identity belongs to a different agent address or has been revoked. This is what makes revocation meaningful: a fresh active identity cannot be swapped in to bypass a revocation.
+`bind_identity` stores the identity's number in the policy and refuses if the identity belongs to a different agent address, has a different owner, or has been revoked. It also refuses to bind a second, different identity. This is what makes revocation meaningful: a fresh active identity cannot be swapped in to bypass a revocation.
 
 ### Step 4 — The company adds approved recipients
 
@@ -74,12 +74,12 @@ Each recipient is added by the company's capability. The list is capped at 128 p
 
 Two paths, chosen by the integration:
 
-- **Atomic gate (current firewall).** `check_and_update_with_identity` runs in the *same transaction* as the USDC split and transfer. It checks the caller is the agent, the policy is neither paused nor revoked, the identity is bound and active, the amount is positive and within both limits, and the payee is on the list. If any check fails the whole transaction reverts — the payment cannot happen.
-- **Approval proof (Circle / external settlement).** `generate_approval_proof` runs the same checks and mints an `ApprovalProof` object. The budget is charged at that moment. A settlement service can require this proof before releasing funds, and burns it with `consume_approval_proof` when it settles.
+- **Atomic gate.** `check_and_update_with_identity` runs in the *same transaction* as the USDC split and transfer. It checks the caller is the agent, the policy is neither paused nor revoked, the identity is bound and active, the amount is positive and within both limits, and the payee is on the list. If any check fails the whole transaction reverts — the payment cannot happen. The legacy `check_and_update` now refuses to run once the policy is bound to an identity (`EIdentityRequired`), so it cannot skip the kill switch.
+- **Approval proof (Circle / external settlement).** `generate_approval_proof` runs the same checks and mints an `ApprovalProof` object with a lifetime of at most 5 minutes. The budget is charged at that moment. A settlement service can require this proof before releasing funds, and burns it with `consume_approval_proof_checked`, which also checks that the proof belongs to the supplied policy and its bound identity. The plain `consume_approval_proof` only checks expiry.
 
-### Step 6 — The day resets by itself
+### Step 6 — The daily budget rolls
 
-The daily counter does not reset at midnight. It resets **24 hours after the window started**, and only when the next payment is checked. Two full budgets can therefore be spent minutes apart across a boundary — a known limitation (§7).
+The daily budget does not reset at midnight. Every spend is stored with its timestamp and counts for a full 24 hours. The budget is the sum of the spends inside the last 24 hours, so no group of payments less than 24 hours apart can exceed the daily amount.
 
 ### Step 7 — The company can pause or shut an agent down
 
@@ -87,11 +87,11 @@ Three levels of stop exist, and they are different on purpose:
 
 | Control | Reversible? | Effect |
 |---|---|---|
-| `pause_policy` / `pause_policy_as_owner` | Yes (`unpause_policy`) | No approval is issued; limits and allowlist are untouched. |
+| `pause_policy` / `pause_policy_as_owner` | Yes (`unpause_policy`) | No approval is issued; limits and allowlist are untouched. An owner cannot lift a pause the admin set. |
 | `revoke` (policy) | **No** | Zeroes both limits and latches the policy; nothing can restore it. |
 | `revoke_agent` / `revoke_agent_as_owner` (identity) | **No** | The identity is marked revoked; every identity-aware approval path aborts. |
 
-**Important, stated plainly:** the identity kill switch reaches `check_and_update_with_identity` and `generate_approval_proof`, but **not** the legacy `check_and_update` call, which does not take the identity. Until the integration moves to the identity-aware call, an incident runbook must pause or revoke the **policy** as well (§7).
+**Important, stated plainly:** the identity kill switch reaches `check_and_update_with_identity`, `generate_approval_proof`, `consume_approval_proof_checked` and `bind_identity`. The legacy `check_and_update` does not take the identity, but it now aborts (`EIdentityRequired`) on any policy that is bound, so a bound policy cannot spend through it. A policy that is never bound to an identity has no identity to revoke; keep unbound policies out of production.
 
 ---
 
@@ -100,9 +100,9 @@ Three levels of stop exist, and they are different on purpose:
 | Rule | What it means in practice |
 |---|---|
 | **Per-payment cap** | No single payment may exceed the amount the company set. A payment exactly equal to the cap is allowed. |
-| **Daily budget** | All payments in a 24-hour window must add up to no more than the daily amount. The window starts when the policy is created and restarts after a period of inactivity. |
+| **Daily budget** | All payments in a rolling 24-hour window must add up to no more than the daily amount. Every payment counts for 24 hours and then stops counting. |
 | **Recipient list (whitelist)** | Money can only go to payees the company added; an empty list blocks everything. Payees can be added (idempotently), removed, and the list is capped at 128. |
-| **Identity binding** | A policy answers only for the identity bound to it, and only while that identity is active. Binding requires the identity's operational address to match the policy's agent. |
+| **Identity binding** | A policy answers only for the identity bound to it, and only while that identity is active. Binding requires the identity's owner to match the policy owner and its operational address to match the policy's agent. |
 | **Who may spend** | Only the address recorded as `agent` in the policy. The company's capability cannot spend; the agent's address cannot configure. |
 | **Ownership** | Configuration requires the module's `AdminCap`; the policy owner may also pause and resume without the cap. The agent, Truslay staff and third parties cannot configure anything. |
 | **Revocation** | Both switches are permanent and irreversible on-chain. Records are kept for auditing. |
@@ -121,7 +121,7 @@ Three levels of stop exist, and they are different on purpose:
 - Per payment: **$50**. Per day: **$500**. Allowed payees: `sms-provider-a`, `sms-provider-b`.
 - The agent buys $12 of credits three times: $36 counted, $464 left for the day.
 - At 23:00 the agent tries a $600 purchase: refused, above the $50 per-payment cap.
-- At 02:00 it tries another $50: the 24-hour window, not the calendar day, decides whether it fits.
+- At 02:00 it tries another $50: the rolling 24-hour window, not the calendar day, decides whether it fits.
 
 ### Example 2 — Procurement agent switched off mid-incident
 
@@ -147,7 +147,7 @@ A freelancer leaves the team: the studio **removes** that address from the list,
 
 From the company's point of view, the console shows which agents exist, which are active, what each policy allows, how much has been spent in the current window, and every payee. The console reads this from the public chain record; it cannot change it.
 
-**Stated plainly:** the contract authorizes and counts; it does not move USDC. On the atomic path the guarantee is same-transaction atomicity. On the proof path the guarantee is that a proof exists only if the controls passed and can be consumed only once — the settlement service must still check the proof's amount and recipient before moving funds.
+**Stated plainly:** the contract authorizes and counts; it does not move USDC. On the atomic path the guarantee is same-transaction atomicity. On the proof path the guarantee is that a proof exists only if the controls passed and can be consumed only once. The settlement service must call `consume_approval_proof_checked` to bind the proof to the policy and identity, and must still check the proof's amount and recipient before moving funds.
 
 ---
 
@@ -211,12 +211,11 @@ Written for the audit sponsor and for operations, so no one assumes a guarantee 
 
 | Not provided | Consequence in practice |
 |---|---|
-| **The legacy atomic gate ignores the identity** | `check_and_update` checks the policy but not the identity's kill switch; revoking the identity does not stop that path. Use `check_and_update_with_identity`, and pause/revoke the policy in an incident. |
-| **A proof is not a Circle-verified signature** | Sui has no ERC-20 allowance and Circle's USDC exposes no `approve`. The proof is honoured only by a settlement service that chooses to check it. |
+| **An unbound policy has no identity** | `check_and_update` fails closed once a policy is bound (`EIdentityRequired`). A policy that is never bound never consults an identity, so bind every production policy and use `check_and_update_with_identity`. |
+| **A proof is not a Circle-verified signature** | Sui has no ERC-20 allowance and Circle's USDC exposes no `approve`. The proof is honoured only by a settlement service that chooses to check it and calls `consume_approval_proof_checked`. |
 | **Reputation is self-reported** | Only the identity's owner or its agent may call `record_action`, so no third party can inflate the score. The score is still self-reported and is corrected only by the admin's `penalize`. |
 | **No refund for an unused proof** | The budget is charged at issuance; an abandoned or expired proof burns that window capacity. Fail-closed by design. |
 | **No key rotation in place** | The agent address is immutable; rotation means a new identity and a new policy. |
-| **No rolling 24 h window guarantee** | The window restarts on first use after expiry, so two full budgets can be spent minutes apart across a boundary. |
 | **No on-chain upgrade guarantee** | Whoever holds the `UpgradeCap` can publish a compatible upgrade unless it is burned at publish. Invariants hold for this source version, not automatically for the deployed package. |
 | **No per-payment human-approval record** | HITL exists only as payee/budget authorization and off-chain console approvals (§6.4). |
 
@@ -224,4 +223,4 @@ None of this is hidden in the code: every gap above is the absence of a feature 
 
 ---
 
-*Document version 2.0 — rewritten for the final `agent_firewall` package: two settlement paths, `ApprovalProof` capability, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle USDC settlement, 35 tests verified with `sui 1.85.2`. Supersedes rev. 1.2, which described `truslay_contracts` and `evaluate_transfer`. Prepared for HackenProof Contract No. 23112026/01.*
+*Document version 2.1 — aligned with the remediated `remediation/hackenproof-2026` branch at `201df6e`: two settlement paths, `ApprovalProof` capability with the checked settlement path, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle USDC settlement, rolling 24 h budget, 54 tests verified with `sui 1.85.2`. Supersedes rev. 1.2, which described `truslay_contracts` and `evaluate_transfer`. Prepared for HackenProof Contract No. 23112026/01.*

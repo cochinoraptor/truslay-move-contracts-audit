@@ -48,7 +48,8 @@ path the payment can be forced through:
 - **With an approval proof**, nothing on-chain requires the settlement service to have checked the
   proof, and nothing proves that the amount anchored equals the amount authorized. The proof is an
   attestation the consumer must verify (`proof_amount`, `proof_recipient`, `proof_policy_id`,
-  `proof_is_valid`) and then burn.
+  `proof_is_valid`) and then burn with `consume_approval_proof_checked`, which also binds the proof to
+  the supplied policy and its active identity.
 
 So Layer 7 anchoring is an **enforcement guarantee** only on the atomic path, and an **evidence
 trail** on the proof path. An integrator must not use a proof to justify skipping the atomic gate
@@ -62,7 +63,8 @@ in a transaction — is a decision of that path and does not change the audited 
 That would be a scope change, not a fix to these modules. The natural shape is an entry function that
 takes the root together with the proof that justifies it, consumes the `ApprovalProof` in the same
 transaction, and refuses to anchor a batch that was never authorized by a `SpendingPolicy`. Half of
-that already exists: `ApprovalProof` is `key`-without-`drop` and `consume_approval_proof` deletes it,
-so a settlement-or-anchor function could consume the proof in the same transaction it writes the root.
+that already exists: `ApprovalProof` is `key, store` without `drop` and `consume_approval_proof`
+deletes it, so a settlement-or-anchor function could consume the proof in the same transaction it
+writes the root.
 Nothing of the sort exists today, and this repository deliberately does not add it: the audited code
 is delivered as reviewed.

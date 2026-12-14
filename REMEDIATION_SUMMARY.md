@@ -1,11 +1,12 @@
 # HackenProof Remediation — Preliminary Report 11.12.2026
 
-Branch: `remediation/hackenproof-2026`
+Branch: `remediation/hackenproof-2026`, HEAD `201df6e`
 Base commit: `3088b55` (frozen state that was audited)
 Scope: Truslay Move contracts (`agent_firewall`)
 
 All 10 findings are addressed. The test suite has 54 tests, and all 54 pass on the
-branch head.
+branch head. The other artifacts (README, SPECIFICATION, BUSINESS_LOGIC, DELIVERY_CHECKLIST, docs/)
+describe this same remediated code.
 
 ## Fixes
 

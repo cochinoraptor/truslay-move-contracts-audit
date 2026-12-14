@@ -1,37 +1,42 @@
 # Truslay Agent Firewall — HackenProof Audit Scope
 
 On-chain agent identity and spending controls for Truslay, packaged for the HackenProof audit of
-Contract No. 23112026/01 (hProof OÜ).
+Contract No. 23112026/01 (hProof OÜ). This branch also carries the remediation of the 10 findings in
+the HackenProof Preliminary Report; see [`REMEDIATION_SUMMARY.md`](REMEDIATION_SUMMARY.md).
 
 ## Audit scope
 
 | Path | Lines | Role |
 |---|---|---|
-| `sources/agent_identity.move` | 345 | `AgentRegistry`, `AgentIdentity` (shared): registration, metadata, reputation, one-way revocation, `AdminCap` |
-| `sources/spending_policy.move` | 667 | `SpendingPolicy<T>` (shared) and `ApprovalProof`: per-tx / 24 h limits, allowlist, pause/revoke, atomic check, proof lifecycle |
-| `sources/mock_usdc.move` | 37 | **Test fixture only** (`MOCK_USDC` one-time witness + `mint`). Out of audit scope. |
+| `sources/agent_identity.move` | 365 | `AgentRegistry`, `AgentIdentity` (shared): registration, metadata, reputation, one-way revocation, `AdminCap` |
+| `sources/spending_policy.move` | 835 | `SpendingPolicy<T>` (shared) and `ApprovalProof`: per-tx / 24 h limits, allowlist, pause/revoke, atomic check, proof lifecycle |
+| `sources/mock_usdc.move` | 55 | **Test fixture only** (`MOCK_USDC` one-time witness + `mint`). Out of audit scope. |
 
 Only the two modules above are in scope. Everything else — the manifest, the tests and the
 documentation — exists to support the review.
 
-**Code state:** the `agent_firewall` package in this working tree. git `HEAD` is
-`295839d4dac7f174ee61081d1aef03e37b6355a9`; the `agent_firewall` rewrite is the uncommitted delta on
-top of it. SHA-256 digests:
+**Code state:** the `agent_firewall` package on branch `remediation/hackenproof-2026`, HEAD
+`201df6e892dd3206349eeceef7b42e1d28e80d65`. The frozen state that was audited is `main` at
+`3088b55ac794ddb4ab9c0c930f54b16e7f2a8590`. SHA-256 digests:
 
 | File | SHA-256 |
 |---|---|
-| `sources/agent_identity.move` | `dab816fb8425c37f96de777df2bc94a217138722cb20e4d72e9674e27482f964` |
-| `sources/spending_policy.move` | `40af34e236bb507a0713029120913a204b72b38cbe2888f83abc283e516b8d60` |
-| `sources/mock_usdc.move` | `12e3ced8c95f5e1c63a7fdb1d5a228de5e5c762f7052bee92e4776e43481e6c2` |
+| `sources/agent_identity.move` | `da4eb4d0019903f758ad0de0cbf069cfe116c46f00def9378f345e3b166dc060` |
+| `sources/spending_policy.move` | `58015a50718cfeea35fcd979c26f123260c721fff5184b48fcf912960683b323` |
+| `sources/mock_usdc.move` | `7560c8904b581b74305d2d6d0417cdfdbe48cb50923d682cc06af6f7f245bf88` |
 
 ## What the contracts do
 
 They move **authorization**, never USDC. Two settlement paths:
 
 - **Atomic gate** — `check_and_update` / `check_and_update_with_identity` is called in the same PTB as
-  the `Coin<USDC>` split and transfer; an abort reverts the payment.
+  the `Coin<USDC>` split and transfer; an abort reverts the payment. `check_and_update` refuses to
+  run on a policy that is bound to an identity (`EIdentityRequired`), so the kill switch cannot be
+  skipped.
 - **Approval proof** — `generate_approval_proof` mints an `ApprovalProof` capability (budget debited at
-  issuance) that an off-chain settlement service can require and `consume_approval_proof` burns.
+  issuance, lifetime capped at 5 minutes). A settlement service burns it with
+  `consume_approval_proof_checked`, which binds the proof to the supplied policy and identity
+  (`EIdentityMismatch`), or with the plain `consume_approval_proof`, which checks only expiry.
 
 The identity kill switch (`revoked`) is enforced on the identity-aware paths through
 `agent_identity::assert_active`. Both objects are **shared**, which is what lets the agent act
@@ -48,8 +53,9 @@ sui move build
 sui move test
 ```
 
-Expected result: build exit 0 (19 linter warnings, no errors) and **35 unit tests passing, 0 failed**.
-The verbatim output of the reference run is in [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md).
+Expected result: build exit 0 (linter warnings only, no errors) and **54 unit tests passing,
+0 failed**. The verbatim output of the reference run is in
+[`docs/TEST_REPORT.md`](docs/TEST_REPORT.md).
 
 `Move.lock` is committed. It pins the Sui framework and MoveStdlib to commit
 `25e8dad32548bef9386a084f45e5ef233817d81b` (environment `testnet`), so `sui move build` resolves the
@@ -67,7 +73,8 @@ same dependency tree on any machine even though `Move.toml` names the `framework
 │   └── mock_usdc.move        # test fixture, out of scope
 ├── tests/
 │   ├── agent_identity_tests.move    # 13 tests
-│   └── spending_policy_tests.move   # 22 tests (incl. boundary cases)
+│   ├── spending_policy_tests.move   # 40 tests (incl. remediation and boundary cases)
+│   └── mock_usdc_tests.move         # 1 test
 ├── docs/
 │   ├── TEST_REPORT.md        # verbatim build and test output
 │   ├── DELIVERY_INDEX.md     # Clause 2.3 requirement -> file map
@@ -76,6 +83,7 @@ same dependency tree on any machine even though `Move.toml` names the `framework
 ├── SPECIFICATION.md          # full technical specification, function by function
 ├── BUSINESS_LOGIC.md         # plain-language behaviour and platform context
 ├── DELIVERY_CHECKLIST.md     # delivery and verification checklist
+├── REMEDIATION_SUMMARY.md    # the 10 HackenProof findings and their fixes
 └── AUDIT_FINDINGS_INTERNAL.md # client's own findings register (not part of the submission)
 ```
 
@@ -88,18 +96,21 @@ same dependency tree on any machine even though `Move.toml` names the `framework
 - Business intent for non-technical readers: [`BUSINESS_LOGIC.md`](BUSINESS_LOGIC.md).
 - Edge-case coverage and the reasons for each documented gap:
   [`docs/COVERAGE_MATRIX.md`](docs/COVERAGE_MATRIX.md).
+- Findings and fixes: [`REMEDIATION_SUMMARY.md`](REMEDIATION_SUMMARY.md).
 
 ## Known limitations
 
-Stated in full in `SPECIFICATION.md` §14. The two that matter most to an integrator:
+Stated in full in `SPECIFICATION.md` §14. The three that matter most to an integrator:
 
 1. `ApprovalProof` is an internal capability, **not** a Circle-verified signature. Sui has no
    ERC-20 allowance; only the same-PTB atomic gate makes a payment impossible without authorization.
-2. `record_action` accepts only the identity's owner or its agent, but reputation is still self-reported.
+2. `consume_approval_proof` checks only expiry. A settlement service must call
+   `consume_approval_proof_checked` to bind the proof to the policy and identity.
+3. `record_action` accepts only the identity's owner or its agent, but reputation is still
+   self-reported.
 
-Also: the legacy `check_and_update` does not consult the identity kill switch (use
-`check_and_update_with_identity`), the daily window restarts on first use after expiry, and an unused
-proof is not refunded.
+Also: an unused proof is not refunded, and `set_limits` can lower `max_daily` below the current
+`window_spent`, which blocks spending until the window rolls (fail closed).
 
 ## Out of scope
 

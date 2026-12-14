@@ -4,8 +4,9 @@ Every security-relevant edge case in the two audited modules, the test that exer
 justification for why it cannot be exercised by a Move unit test. Test names are the exact functions
 in `tests/`; results are in [`TEST_REPORT.md`](TEST_REPORT.md).
 
-Code state: final `agent_firewall` package (uncommitted working tree over git `HEAD` `295839d`).
-Reference run: `sui 1.85.2-e36218779b8c`, **35 tests passed, 0 failed**, build exit 0.
+Code state: remediated `agent_firewall` package on branch `remediation/hackenproof-2026`, HEAD
+`201df6e892dd3206349eeceef7b42e1d28e80d65`. Reference run: `sui 1.85.2-e36218779b8c`,
+**54 tests passed, 0 failed**, build exit 0.
 
 ## 1. Spending policy — limits and the atomic gate
 
@@ -28,6 +29,15 @@ Reference run: `sui 1.85.2-e36218779b8c`, **35 tests passed, 0 failed**, build e
 | 15 | `set_limits` lowering `max_daily` below the current `window_spent` | Accepted by `set_limits`; the next spend aborts `EExceedsDaily` until the window rolls (fail closed) | **Not tested** | Gap G4 |
 | 16 | Replay of a debit across policy instances | Impossible: separate object, separate counters | N/A by construction | — |
 
+### 1.1 Rolling 24 h window (TRSLSCA-8)
+
+| # | Edge case | Expected behaviour | Coverage | Test |
+|---|---|---|---|---|
+| W1 | Spend at `t = DAY - 1 ms`, then the full cap again at `t = 2*DAY - 2 s` | Abort `EExceedsDaily` (3): the first spend is still inside `(now - 24h, now]` | **Tested** | `window_prorated_carry_bypass_aborts` |
+| W2 | Spend the full cap, then try 1 unit at exactly `t = DAY` | Abort `EExceedsDaily` (3): the boundary spend still counts | **Tested** | `window_boundary_does_not_double_budget` |
+| W3 | Spend the full cap, then wait two days | Budget is usable again; the ledger drops the old entry | **Tested** | `window_reopens_after_two_days` |
+| W4 | Ledger reaches `MAX_SPEND_ENTRIES` (64) and the two front entries merge | Merged entry keeps the newer timestamp, so it counts at least as long as its parts (conservative) | **Not tested** | Gap W-1 |
+
 ## 2. Spending policy — pause, revoke, proof lifecycle
 
 | # | Edge case | Expected behaviour | Coverage | Test |
@@ -46,9 +56,19 @@ Reference run: `sui 1.85.2-e36218779b8c`, **35 tests passed, 0 failed**, build e
 | 28 | Consume an expired proof | Abort `EProofExpired` (10); object not burned | Tested | `expired_proof_cannot_be_consumed` |
 | 29 | Consume the same proof twice | Impossible: `consume_approval_proof` takes the proof by value and deletes the `UID` | Type-level, not runtime | — (guaranteed by `ApprovalProof` having `key` without `copy`) |
 | 30 | `expire_approval_proof` after expiry / before expiry | Burns the object after expiry; aborts `EProofExpired` while still valid | **Not tested** | Gap G5 |
-| 31 | `validity_ms = 0` in `generate_approval_proof` | Proof is expired the moment it is issued; budget already debited | **Not tested** | Gap G6 |
+| 31 | `validity_ms = 0` or above the 5-minute cap | Abort `EInvalidValidity` (14) at generation; no budget is debited | Tested | `proof_validity_zero_aborts`, `proof_validity_above_cap_aborts` |
 | 32 | Unused proof: budget refund | **No refund** — fails closed; the window keeps the charge | Documented behaviour (`SPECIFICATION.md` §2.9) | — |
-| 33 | Proof transferred to a settlement service and consumed by it | Allowed: possession is the authorization; fields must be re-checked by the consumer | Not expressible without a settlement service | Gap G7 |
+| 33 | Proof transferred to a settlement service and consumed by it | Allowed: possession is the authorization; the checked path re-checks the policy and identity | Tested | `transfer_approval_proof_moves_object` |
+
+### 2.1 Checked settlement (TRSLSCA-1)
+
+| # | Edge case | Expected behaviour | Coverage | Test |
+|---|---|---|---|---|
+| C1 | Checked consume while the policy is live and the bound identity is active | Proof burned; settlement succeeds | **Tested** | `checked_consume_happy_path` |
+| C2 | Proof issued, then the policy is paused by the owner, then checked consume | Abort `EPolicyPaused` (5) | **Tested** | `checked_consume_blocked_after_owner_pause` |
+| C3 | Proof issued and handed over, then the identity is revoked, then checked consume | Abort `EAgentRevoked` (2) | **Tested** | `checked_consume_blocked_after_identity_revoke` |
+| C4 | Proof minted under policy A, settled against a different live policy B bound to the same identity | Abort `EIdentityMismatch` (11) on `proof.policy_id` | **Tested** | `checked_consume_rejects_proof_from_other_policy` |
+| C5 | Proof whose `agent_id` differs from `policy.agent_identity_id` | Abort `EIdentityMismatch` (11) | Covered by the same assertion; no dedicated test | `checked_consume_rejects_proof_from_other_policy` (policy check) |
 
 ## 3. Agent identity
 
@@ -70,19 +90,19 @@ Reference run: `sui 1.85.2-e36218779b8c`, **35 tests passed, 0 failed**, build e
 | 47 | Metadata longer than 512 bytes | Abort `EMetadataTooLong` (3) | **Not tested** (only the empty case) | Gap G8 |
 | 48 | Registry counter overflow (`ERegistryOverflow`) | Abort (6) | Unreachable in a test: requires 2^64 registrations | Documented gap |
 | 49 | `binding` a revoked identity to a policy | Abort `EAgentRevoked` (2) from `bind_identity` | **Not tested** directly (the same assertion is covered at proof time) | Gap G9 |
-| 50 | `bind_identity` with an identity whose `agent` differs | Abort `EIdentityMismatch` (11) | **Not tested** | Gap G10 |
+| 50 | `bind_identity` with an identity whose `agent` differs | Abort `EIdentityMismatch` (11) | **Not tested** on the binding path (11 is tested on the proof path) | Gap G10 |
 
 ## 4. Documented limitations (behaviour is the finding)
 
 | Limitation | Status | Where documented |
 |---|---|---|
-| `check_and_update` does not consult the identity, so revoking the identity does not stop the non-identity path | **By design of the frozen client signature**; use `check_and_update_with_identity` | `SPECIFICATION.md` §14.5 |
+| `check_and_update` takes no identity; it fails closed (`EIdentityRequired`, 15) once a policy is bound, so an unbound policy is the only one that can use it | **Fail-closed guard on bound policies**; unbound policies are an integration choice | `SPECIFICATION.md` §14.5 |
 | `record_action` requires the identity owner or its agent, so no third party can inflate reputation; the score stays self-reported | **Closed by the sender check** | `SPECIFICATION.md` §14.2 |
 | `ApprovalProof` is an internal capability, not a Circle-verified signature; only the same-PTB gate is an on-chain restriction | **Known** | `SPECIFICATION.md` §8, §14.1 |
-| Window restarts at `now` on first use after expiry (two full budgets minutes apart) | **Known** | `SPECIFICATION.md` §14.4 |
+| `consume_approval_proof` checks only expiry; the policy and identity are checked only by `consume_approval_proof_checked` | **Known; integration requirement** | `SPECIFICATION.md` §2.9, §14.1 |
 | `window_start_ms + DAY_MS` and `now + validity_ms` unchecked (unreachable overflow) | **Known, unreachable** | `SPECIFICATION.md` §14.4 |
 | `ENotAdmin` constant unused | Cosmetic, compiler warning `WC09011` | `SPECIFICATION.md` §1.3 |
-| Events not asserted by any test | `sui::test_scenario` exposes no event store | §5 below |
+| Events not asserted by any test | `sui::test_scenario` exposes no event store | §7 below |
 
 ## 5. Classes that do not apply to this codebase
 
@@ -90,9 +110,10 @@ Reference run: `sui 1.85.2-e36218779b8c`, **35 tests passed, 0 failed**, build e
 |---|---|---|
 | **Reentrancy** | **N/A** | Move has no external calls, no dynamic dispatch, no fallback and no callbacks. A PTB can compose calls, but a transaction is atomic and cannot interleave with itself. The closest relative — approval separated from payment — is addressed by the same-PTB gate (`check_and_update`) and the single-use `ApprovalProof`. |
 | **Signature replay** | **N/A** | The package verifies no signature, nonce or digest of its own; transaction authenticity is Sui's ed25519 scheme with built-in replay protection. `ApprovalProof` is consumed by value, not by signature. |
-| **Integer overflow / underflow** | **Covered** | All arithmetic is `u64` and subtraction-based (`max_daily - window_spent`, saturating `penalize`). The two unchecked additions are unreachable (`SPECIFICATION.md` §14.4). |
-| **Access control bypass** | **Covered by tests** | Cases 2, 10, 20, 21, 25, 26, 36, 43–46. The asymmetry is explicit: identity and policy configuration require a capability, spending requires `ctx.sender() == policy.agent`, and `record_action` requires nothing (§4). |
-| **Denial of service by unbounded work** | **Covered by construction** | Allowlist capped at 128; metadata capped at 512 bytes. `record_action`'s `kind` string is unbounded but caller-paid and limited to the identity owner or agent. |
+| **Proof replay across policies or identities** | **Covered by tests** | `consume_approval_proof_checked` compares `proof.policy_id` and `proof.agent_id` with the supplied policy (case C4). The plain consume path does not; that is documented as an integration requirement. |
+| **Integer overflow / underflow** | **Covered** | All arithmetic is `u64` and subtraction-based (`max_daily - window_spent`, saturating `penalize`), with an explicit guard on `total_spent` (`ESpendOverflow`). The two unchecked additions are unreachable (`SPECIFICATION.md` §14.4). |
+| **Access control bypass** | **Covered by tests** | Cases 2, 10, 20, 21, 25, 26, 36, 43–46, plus C2–C4 and `bind_identity_rejects_foreign_owner` / `bind_identity_rejects_second_identity`. |
+| **Denial of service by unbounded work** | **Covered by construction** | Allowlist capped at 128; metadata capped at 512 bytes; the spend ledger is capped at 64 entries. `record_action`'s `kind` string is unbounded but caller-paid and limited to the identity owner or agent. |
 | **Shared-object contention** | **Not testable in a unit test** | Requires a network with concurrent transactions (`SPECIFICATION.md` §7, item 6). |
 | **Precision / decimals** | **N/A in scope** | Amounts are integers in micro-units; the modules perform no scaling and do not know the coin type (`BUSINESS_LOGIC.md` §6.3). |
 
@@ -111,21 +132,38 @@ Reference run: `sui 1.85.2-e36218779b8c`, **35 tests passed, 0 failed**, build e
 | G3 | Zero-address paths untested | `EZeroAddress` guards recipient and agent fields | `create_policy` with `@0x0`; `add_recipient(@0x0)` |
 | G4 | `set_limits` below `window_spent` untested | Documents the fail-closed state after a limit cut | spend 100, `set_limits(50, 50)`, expect `EExceedsDaily` |
 | G5 | `expire_approval_proof` untested | The expiry sweep is the only way to reclaim proof objects | generate with 1 ms validity, advance clock, expire; and expect `EProofExpired` before expiry |
-| G6 | `validity_ms = 0` untested | A zero-validity proof silently burns budget | generate with `0`, expect `consume` to abort `EProofExpired` |
+| G6 | ~~`validity_ms = 0` untested~~ | **Closed**: `proof_validity_zero_aborts` asserts `EInvalidValidity` | — |
 | G7 | Settlement-side verification untested | The proof is only as strong as the consumer's checks | integration test outside the package |
 | G8 | Oversized metadata untested | Only the empty case is asserted | 513-byte `String` |
 | G9 | `bind_identity` on a revoked identity untested | The kill switch at binding time | revoke identity, then bind, expect `EAgentRevoked` |
-| G10 | `EIdentityMismatch` untested | Binding a policy to a foreign identity | register two identities, bind the wrong one |
+| G10 | `EIdentityMismatch` untested on the binding path | Binding a policy to a foreign identity | register two identities, bind the wrong one; the proof path already asserts 11 |
+| W-1 | Ledger merge at 64 entries untested | The merge is the bound on window accounting | record 65 spends in one window and check the merged front entry |
 
 ## 8. Summary
 
-- **35 runtime edge cases are executed** by the 35 tests in §1–§3: cases 1–10 and 17–28 in the policy
-  suite (22), cases 34–46 in the identity suite (13). Case 11 (exact limit boundary) is exercised
-  inside `check_and_update_happy_path` rather than by a test of its own.
-- **10 behaviours are documented gaps (G1–G10)**: none is a security hole in the shipped code path,
-  but each is an untested branch a paid audit should either test or review line by line.
+- **54 tests run**, all passing: 40 in the policy suite, 13 in the identity suite, 1 in the mock
+  currency suite.
+- **The remediation paths are covered**: checked settlement and the 5-minute cap (TRSLSCA-1), proof
+  hand-off (TRSLSCA-2), the admin-pause latch (TRSLSCA-3), the fail-closed legacy gate (TRSLSCA-4),
+  the sender check on `record_action` (TRSLSCA-5), the overflow guard (TRSLSCA-7), the rolling window
+  and its boundary bypass (TRSLSCA-8), binding checks (TRSLSCA-9) and the frozen mock handles
+  (TRSLSCA-10).
+- **Open gaps**: G1–G5 and G7–G10, plus W-1. G6 is closed. None is a security hole in the shipped
+  code path, but each is an untested branch a reviewer should read line by line.
 - **Two classes are excluded by construction** (reentrancy, signature replay) and two by the absence
   of a network (contention, settlement).
-- The suite is honest about one behavioural boundary: revocation of the identity does not reach
-  `check_and_update`, which is why the identity-aware variant exists and why this is called out in
-  `SPECIFICATION.md` §14.5 and `BUSINESS_LOGIC.md` §7.
+
+## 9. Remediation regression tests (TRSLSCA-1 … TRSLSCA-10)
+
+| Finding | Path | Tests |
+|---|---|---|
+| TRSLSCA-1 | Proof TTL cap (5 min) and checked settlement binding | `proof_validity_zero_aborts`, `proof_validity_above_cap_aborts`, `checked_consume_happy_path`, `checked_consume_blocked_after_owner_pause`, `checked_consume_blocked_after_identity_revoke`, `checked_consume_rejects_proof_from_other_policy` |
+| TRSLSCA-2 | Proof leaves the minting PTB | `transfer_approval_proof_moves_object` |
+| TRSLSCA-3 | Owner cannot overwrite or lift an admin pause | `owner_cannot_overwrite_admin_pause`, `owner_cannot_lift_admin_pause` |
+| TRSLSCA-4 | Legacy gate fails closed on a bound policy | `check_and_update_rejects_bound_policy` |
+| TRSLSCA-5 | `record_action` sender check | `record_action_rejects_stranger`, `record_action_allows_agent` |
+| TRSLSCA-6 | Documentation only; no new code path | — |
+| TRSLSCA-7 | `total_spent` overflow guard | `spend_overflow_aborts` |
+| TRSLSCA-8 | Rolling 24 h ledger | `window_boundary_does_not_double_budget`, `window_prorated_carry_bypass_aborts`, `window_reopens_after_two_days` |
+| TRSLSCA-9 | Binding owner check and single binding | `bind_identity_rejects_foreign_owner`, `bind_identity_rejects_second_identity` |
+| TRSLSCA-10 | Mock handles frozen | `init_freezes_metadata_and_treasury` |
