@@ -84,8 +84,6 @@ module agent_firewall::spending_policy {
     const EValidityTooLong: u64 = 14;
     /// Policy is bound to an identity, so the identity-aware gate is required.
     const EIdentityRequired: u64 = 15;
-    /// `total_spent` would overflow u64.
-    const ESpendOverflow: u64 = 16;
     /// Identity owner differs from the policy owner.
     const EIdentityOwnerMismatch: u64 = 17;
     /// Policy is already bound to a different identity.
@@ -123,8 +121,9 @@ module agent_firewall::spending_policy {
         max_per_tx: u64,
         /// Maximum amount per 24h window (micro-units of T).
         max_daily: u64,
-        /// Lifetime spend.
-        total_spent: u64,
+        /// Lifetime spend. TRSLSCA-7: `u128`, so the sum cannot be pushed past
+        /// `u64::MAX` and brick the policy with an arithmetic abort.
+        total_spent: u128,
         /// Start of the trailing 24h window at the last evaluation (ms since
         /// epoch; 0 while the clock is younger than one day).
         window_start_ms: u64,
@@ -681,16 +680,12 @@ module agent_firewall::spending_policy {
             );
         };
 
-        // TRSLSCA-7: explicit overflow guard before the lifetime sum grows.
-        assert!(
-            policy.total_spent <= 0xFFFF_FFFF_FFFF_FFFF - amount,
-            ESpendOverflow,
-        );
         // TRSLSCA-8: record the spend with its timestamp; `window_spent` after
         // `roll_window` is the exact in-window sum, so adding keeps it exact.
         record_spend(policy, now, amount);
         policy.window_spent = policy.window_spent + amount;
-        policy.total_spent = policy.total_spent + amount;
+        // TRSLSCA-7: the lifetime sum is `u128`; the cast is a lossless widening.
+        policy.total_spent = policy.total_spent + (amount as u128);
 
         event::emit(SpendApproved {
             policy_id: object::id(policy),
@@ -719,7 +714,7 @@ module agent_firewall::spending_policy {
     public fun max_per_tx<T>(policy: &SpendingPolicy<T>): u64 { policy.max_per_tx }
     public fun max_daily<T>(policy: &SpendingPolicy<T>): u64 { policy.max_daily }
     public fun window_spent<T>(policy: &SpendingPolicy<T>): u64 { policy.window_spent }
-    public fun total_spent<T>(policy: &SpendingPolicy<T>): u64 { policy.total_spent }
+    public fun total_spent<T>(policy: &SpendingPolicy<T>): u128 { policy.total_spent }
     public fun agent_of<T>(policy: &SpendingPolicy<T>): address { policy.agent }
     public fun owner_of<T>(policy: &SpendingPolicy<T>): address { policy.owner }
     public fun is_paused<T>(policy: &SpendingPolicy<T>): bool { policy.paused }
@@ -766,14 +761,14 @@ module agent_firewall::spending_policy {
         AdminCap { id: object::new(ctx) }
     }
 
-    /// Seeds the two running totals. Production paths can only grow
-    /// `total_spent`, so they cannot reach the TRSLSCA-7 guard in a test.
+    /// Seeds the two running totals. `total_spent` is `u128` (TRSLSCA-7), so a
+    /// test can start above `u64::MAX`.
     /// Note: the rolling ledger is authoritative for `window_spent`, so the next
     /// `roll_window` recomputes it from `recent_spends`.
     #[test_only]
     public fun set_totals_for_testing<T>(
         policy: &mut SpendingPolicy<T>,
-        total_spent: u64,
+        total_spent: u128,
         window_spent: u64,
     ) {
         policy.total_spent = total_spent;

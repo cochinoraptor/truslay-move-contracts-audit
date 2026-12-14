@@ -4,7 +4,7 @@ Branch: `remediation/hackenproof-2026`, HEAD at the branch tip
 Base commit: `3088b55` (frozen state that was audited)
 Scope: Truslay Move contracts (`agent_firewall`)
 
-All 10 findings are resolved. The test suite has 57 tests, and all 57 pass on the
+All 10 findings are resolved. The test suite has 58 tests, and all 58 pass on the
 branch head. The other artifacts (README, SPECIFICATION, BUSINESS_LOGIC, DELIVERY_CHECKLIST, docs/)
 describe this same remediated code.
 
@@ -18,7 +18,7 @@ describe this same remediated code.
 | TRSLSCA-4 | Low | `check_and_update` fails closed (`EIdentityRequired`) once a policy is bound to an identity. Callers must use `check_and_update_with_identity`, which enforces the kill switch. | `35236d4` |
 | TRSLSCA-5 | None | `record_action` takes `&TxContext` and aborts with `ENotAuthorized` unless the sender is the identity owner or its agent. | `e5273a5` |
 | TRSLSCA-6 | None | **Dead code removed; centralization documented.** `AgentRegistry.governor`, the unused `ENotAdmin` constant and the `governor()` view were deleted, so no field is written and never read. `AdminCap` keeps `key, store`: `transfer::transfer` accepts a `key`-only object, and `store` is only needed by `public_transfer` (generic code, test harness, custody tooling). Authority is possession of the object, never `store`. The global `AdminCap` is a centralized control point. In production, this capability will be held by a multisig or governance object to mitigate the risk of a single point of failure, as recommended by HackenProof. | `d7592c1`, deletion in this TRSLSCA-6 change |
-| TRSLSCA-7 | None | `validate_and_debit` checks `total_spent <= u64::MAX - amount` and aborts with `ESpendOverflow`. | `18a557c` |
+| TRSLSCA-7 | None | **Resolved by widening.** `SpendingPolicy.total_spent` is `u128` and `validate_and_debit` adds `(amount as u128)`, so the lifetime sum cannot overflow and the policy cannot be bricked by a high total. The `ESpendOverflow` guard and the constant (16) were deleted; codes 17–19 keep their numbers. `total_spent()` now returns `u128`. Two regression tests cover it: a total seeded above `u64::MAX` and the reported vector (2^63 limits over three windows). | `18a557c`, widening in this TRSLSCA-7 change |
 | TRSLSCA-8 | None | `roll_window` replaces the fixed 24h reset. Every accepted spend is stored with its timestamp, and the budget is the sum of the spends inside `(now - 24h, now]`. A spend counts for a full 24h, so no set of spends less than 24h apart can exceed `max_daily`. | `baa01d8` |
 | TRSLSCA-9 | None | `bind_identity` requires `identity.owner == policy.owner` (`EIdentityOwnerMismatch`) and refuses to bind a second, different identity (`EAlreadyBound`). | `94785ba` |
 | TRSLSCA-10 | None | `mock_usdc::init` freezes `CoinMetadata` and `TreasuryCap` instead of transferring them, so no key can mint more of the mock. | `3c67b1a` |
@@ -63,7 +63,7 @@ describe this same remediated code.
 
 ## Final test result
 
-`sui move test` → `Test result: OK. Total tests: 57; passed: 57; failed: 0`
+`sui move test` → `Test result: OK. Total tests: 58; passed: 58; failed: 0`
 
 Regression tests: `owner_cannot_overwrite_admin_pause`, `owner_cannot_lift_admin_pause`
 (TRSLSCA-3), `proof_validity_above_cap_aborts`, `proof_validity_zero_aborts`,
@@ -73,13 +73,13 @@ Regression tests: `owner_cannot_overwrite_admin_pause`, `owner_cannot_lift_admin
 `checked_consume_rejects_proof_from_other_policy` (TRSLSCA-1);
 `checked_consume_happy_path` and `generate_proof_happy_path` (TRSLSCA-2),
 `record_action_rejects_stranger`, `record_action_allows_agent`, `record_action_allows_owner` (TRSLSCA-5),
-`check_and_update_rejects_bound_policy`, `check_and_update_rejects_bound_revoked_policy` (TRSLSCA-4), `spend_overflow_aborts`
-(TRSLSCA-7), `window_boundary_does_not_double_budget`,
+`check_and_update_rejects_bound_policy`, `check_and_update_rejects_bound_revoked_policy` (TRSLSCA-4),
+`total_spent_widens_past_u64_max`, `total_spent_accumulates_across_windows` (TRSLSCA-7), `window_boundary_does_not_double_budget`,
 `window_prorated_carry_bypass_aborts`, `window_reopens_after_two_days`
 (TRSLSCA-8), `bind_identity_rejects_foreign_owner`,
 `bind_identity_rejects_second_identity` (TRSLSCA-9),
 `init_freezes_metadata_and_treasury` (TRSLSCA-10).
 
 Two `#[test_only]` helpers make the last findings reachable: `spending_policy::set_totals_for_testing`
-seeds the running totals for the overflow guard, and `mock_usdc::publish_for_testing`
+seeds the running totals above `u64::MAX` for the TRSLSCA-7 tests, and `mock_usdc::publish_for_testing`
 runs the same publish path as `init`, which the test runner never executes.

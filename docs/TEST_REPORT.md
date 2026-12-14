@@ -11,16 +11,16 @@ HackenProof Contract No. 23112026/01.
 | Package | `agent_firewall` (Move 2024, `edition = "2024.beta"`) |
 | Code state | branch `remediation/hackenproof-2026`, at the branch tip (TRSLSCA-1 settlement re-checks, TRSLSCA-2 atomic receipt, TRSLSCA-6 dead-code removal). The audited baseline is `main` at `3088b55` |
 | Framework dependency | `rev = "framework/testnet"`, resolved to `25e8dad32548bef9386a084f45e5ef233817d81b` in `Move.lock` (environment `testnet`) |
-| Result | build: success, **exit 0** · tests: **57 passed, 0 failed**, exit 0 |
+| Result | build: success, **exit 0** · tests: **58 passed, 0 failed**, exit 0 |
 
-**Status: all 57 tests passing — `sui move build` exit 0, `sui move test` exit 0, verified with Sui CLI
+**Status: all 58 tests passing — `sui move build` exit 0, `sui move test` exit 0, verified with Sui CLI
 1.85.2 (`sui 1.85.2-e36218779b8c`).**
 
 Source digests after the TRSLSCA-6 deletion:
 
 ```
 89cb20ce9a580c8addd992ebcaa2dd14e3f13466cd9261236953aeb67c598db2 *sources/agent_identity.move   (354 lines)
-c26128917330c44dade033bd3381253a73778e2b6243f141c475494754886e77 *sources/spending_policy.move  (801 lines)
+4846195e6886e80cf95bd6de7a9188a9ee5ecec61ffff7bd147c7053552c9892 *sources/spending_policy.move  (796 lines)
 7560c8904b581b74305d2d6d0417cdfdbe48cb50923d682cc06af6f7f245bf88 *sources/mock_usdc.move       (55 lines, test fixture, out of audit scope)
 ```
 
@@ -117,8 +117,9 @@ Running Move unit tests
 [ PASS    ] agent_firewall::spending_policy_tests::revoke_blocks_everything
 [ PASS    ] agent_firewall::spending_policy_tests::revoke_is_irreversible
 [ PASS    ] agent_firewall::spending_policy_tests::set_limits_rejects_invalid
-[ PASS    ] agent_firewall::spending_policy_tests::spend_overflow_aborts
 [ PASS    ] agent_firewall::spending_policy_tests::stranger_cannot_pause_as_owner
+[ PASS    ] agent_firewall::spending_policy_tests::total_spent_accumulates_across_windows
+[ PASS    ] agent_firewall::spending_policy_tests::total_spent_widens_past_u64_max
 [ PASS    ] agent_firewall::spending_policy_tests::whitelist_allows_after_add_and_dedups
 [ PASS    ] agent_firewall::spending_policy_tests::whitelist_enforced
 [ PASS    ] agent_firewall::spending_policy_tests::window_boundary_does_not_double_budget
@@ -126,13 +127,13 @@ Running Move unit tests
 [ PASS    ] agent_firewall::spending_policy_tests::window_prorated_carry_bypass_aborts
 [ PASS    ] agent_firewall::spending_policy_tests::window_reopens_after_two_days
 [ PASS    ] agent_firewall::spending_policy_tests::zero_amount_aborts
-Test result: OK. Total tests: 57; passed: 57; failed: 0
+Test result: OK. Total tests: 58; passed: 58; failed: 0
 ```
 
 Test execution order is not stable across runs: the Sui runner executes test functions in parallel.
 
-**Counts:** `tests/spending_policy_tests.move` 42, `tests/agent_identity_tests.move` 14,
-`tests/mock_usdc_tests.move` 1, total 57. There is no `tests/boundary_tests.move`: the boundary
+**Counts:** `tests/spending_policy_tests.move` 43, `tests/agent_identity_tests.move` 14,
+`tests/mock_usdc_tests.move` 1, total 58. There is no `tests/boundary_tests.move`: the boundary
 cases (empty allowlist, duplicate recipient, one-millisecond-before-window, idempotent revoke) are
 folded into `spending_policy_tests.move`.
 
@@ -164,7 +165,7 @@ and no source file was touched.
 - **Events are not asserted.** `sui::test_scenario` gives a Move test no access to the event store,
   so the event types are verified by inspection against `SPECIFICATION.md` §1.5 and §2.5.
 - **No fuzzing, property testing or gas metering.** The invariants in `SPECIFICATION.md` §4 are
-  argued by inspection and by these 57 tests. Contention on the shared objects (§7.6) and allowlist
+  argued by inspection and by these 58 tests. Contention on the shared objects (§7.6) and allowlist
   gas (§9) are not measured.
 - **No published package.** The address is `0x0`; nothing here exercises a live deployment, real
   Circle USDC, or a sponsored transaction. The currency is `mock_usdc::MOCK_USDC`.

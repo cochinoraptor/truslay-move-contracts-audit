@@ -2,11 +2,11 @@
 
 **Package:** `agent_firewall`
 **Language:** Sui Move (Move 2024, `edition = "2024.beta"`)
-**Modules:** `sources/agent_identity.move` (354 lines) and `sources/spending_policy.move` (801 lines)
+**Modules:** `sources/agent_identity.move` (354 lines) and `sources/spending_policy.move` (796 lines)
 **Contract reference:** HackenProof Contract No. 23112026/01
 **Client:** Luis Guillermo Sanchez Jaramillo (Truslay, Colombia)
 **Auditor:** hProof OÜ (Estonia), rep. Dmytro Matviiv
-**Verified state:** branch `remediation/hackenproof-2026`, HEAD at the branch tip (`agent_firewall`, TRSLSCA-1 settlement re-checks, the TRSLSCA-2 atomic receipt and the TRSLSCA-6 dead-code removal), build exit 0 and 57/57 tests passing with `sui 1.85.2-e36218779b8c`. The frozen state that was audited is `main` at `3088b55`. This document supersedes revision 3.3, which described the previous `truslay_contracts` source (`evaluate_transfer`, owned objects, 23 tests).
+**Verified state:** branch `remediation/hackenproof-2026`, HEAD at the branch tip (`agent_firewall`, TRSLSCA-1 settlement re-checks, the TRSLSCA-2 atomic receipt, the TRSLSCA-6 dead-code removal and the TRSLSCA-7 `u128` lifetime total), build exit 0 and 58/58 tests passing with `sui 1.85.2-e36218779b8c`. The frozen state that was audited is `main` at `3088b55`. This document supersedes revision 3.3, which described the previous `truslay_contracts` source (`evaluate_transfer`, owned objects, 23 tests).
 
 ---
 
@@ -255,10 +255,11 @@ The identity-aware variant `check_and_update_with_identity` closes the gap on pa
 | `13` | `EIdentityNotBound` | Proof or identity-aware check on a policy with `identity_bound == false`. |
 | `14` | `EValidityTooLong` | `validity_ms == 0` or `validity_ms > MAX_PROOF_VALIDITY_MS`. |
 | `15` | `EIdentityRequired` | `check_and_update` (non-identity variant) on a policy with `identity_bound == true`; use `check_and_update_with_identity`. |
-| `16` | `ESpendOverflow` | `total_spent` cannot absorb the amount without overflowing `u64`. |
 | `17` | `EIdentityOwnerMismatch` | `bind_identity`: the identity's `owner` is not `policy.owner`. |
 | `18` | `EAlreadyBound` | `bind_identity`: the policy is already bound to a different identity id. |
 | `19` | `EPausedByAdmin` | The owner path tries to pause or unpause a policy whose pause was set by the admin cap. |
+
+Code `16` is unused: TRSLSCA-7 widened `total_spent` to `u128`, so `ESpendOverflow` was removed. Codes 17–19 keep their numbers.
 
 ### 2.4 Structures
 
@@ -281,7 +282,7 @@ public struct SpendingPolicy<phantom T> has key {
     identity_bound: bool,
     max_per_tx: u64,
     max_daily: u64,
-    total_spent: u64,
+    total_spent: u128,
     window_start_ms: u64,
     window_spent: u64,
     recent_spends: vector<SpendEntry>,
@@ -300,7 +301,7 @@ public struct SpendingPolicy<phantom T> has key {
 | `agent_identity_id` | Bound identity id, `0` until `bind_identity`. |
 | `identity_bound` | `true` once bound. Proof and identity-aware paths fail closed without it. |
 | `max_per_tx`, `max_daily` | Limits in micro-units of `T` (USDC: 6 decimals). `max_per_tx <= max_daily` is validated on every write. |
-| `total_spent` | Lifetime spend (never reset). |
+| `total_spent` | Lifetime spend, `u128` (never reset). |
 | `window_start_ms`, `window_spent` | Start of the trailing 24 h window at the last check, and the spend inside it. |
 | `recent_spends` | One `SpendEntry { at_ms, amount }` per accepted spend inside the rolling window, at most 64. The sum of this vector is the authoritative budget figure. |
 | `allowed_recipients` | Allowlist, `<= 128` entries, duplicate-free. |
@@ -402,7 +403,7 @@ Order of checks:
 | 10 | `window_spent <= max_daily` then `amount <= max_daily - window_spent` | `EExceedsDaily` (3) |
 | 11 | if `whitelist_required`: `allowed_recipients.contains(&recipient)` | `ERecipientNotAllowed` (4) |
 
-On success: the spend is appended to `recent_spends`, `window_spent += amount`, `total_spent += amount`, `SpendApproved` emitted. The budget is debited **before** the coin moves in the PTB; an abort anywhere later in the PTB reverts the debit too.
+On success: the spend is appended to `recent_spends`, `window_spent += amount`, `total_spent += (amount as u128)`, `SpendApproved` emitted. The budget is debited **before** the coin moves in the PTB; an abort anywhere later in the PTB reverts the debit too.
 
 ### 2.9 Settlement path 2 — the `ApprovalProof` lifecycle
 
@@ -515,7 +516,7 @@ This is a **compile-time package dependency**, not a value comparison: a policy 
 
 ## 4. State Invariants
 
-Properties of every reachable state, established by reading the code and exercised by the 57 unit tests (§15).
+Properties of every reachable state, established by reading the code and exercised by the 58 unit tests (§15).
 
 ### 4.1 Invariants that hold
 
@@ -733,7 +734,7 @@ agent_firewall = "0x0"
 | Framework (resolved) | `25e8dad32548bef9386a084f45e5ef233817d81b` (`Move.lock`) |
 | Package address | `0x0` (unpublished) |
 | Build | `sui move build` → exit 0, 20 linter warnings, no errors |
-| Tests | `sui move test` → `Test result: OK. Total tests: 57; passed: 57; failed: 0`, exit 0 |
+| Tests | `sui move test` → `Test result: OK. Total tests: 58; passed: 58; failed: 0`, exit 0 |
 
 Warnings are style-only (with one informational note) and none was fixed (the code is frozen): `WC02021` duplicate alias ×12, `WC09001` unused alias ×4, `WC09002` unused parameter (`bind_identity`'s `ctx`) ×1, `WC04037` deprecated `coin::create_currency` in `mock_usdc` ×1. In total 18 warnings, none fixed for the frozen code that was audited; the TRSLSCA-6 deletion removed `WC09011`, so the current build prints 18.
 
@@ -864,24 +865,24 @@ The global `AdminCap` is a centralized control point. In production, this capabi
 | Structs | 8 (2 caps, registry, identity, policy, `SpendEntry`, proof, 1 mock fixture) | §1.4, §2.4 |
 | Events | 16 (5 + 11) | §1.5, §2.5 |
 | Constants | 5 (`MAX_METADATA_LEN`, `DAY_MS`, `MAX_RECIPIENTS`, `MAX_PROOF_VALIDITY_MS`, `MAX_SPEND_ENTRIES`) | §1.2, §2.2 |
-| Abort codes | 25 (6 + 19) | §1.3, §2.3 |
+| Abort codes | 24 (6 + 18) | §1.3, §2.3 |
 
 ### 15.2 Test suite
 
 | File | Tests | Covers |
 |---|---|---|
-| `tests/spending_policy_tests.move` | 42 | happy path, sender gate, per-tx and daily limits, zero amount, allowlist (enforcement, empty list, add + dedupe), 24 h boundary, revoke (blocking, irreversibility), pause/unpause (admin and owner), stranger rejected, `set_limits` validation, proof happy path, proof requires binding, proof blocked after identity revocation, expired proof, paused policy issues no proof, identity-aware check after revocation, TRSLSCA-1 validity cap, settlement re-checks (happy path, owner pause, identity revoke, proof from another policy) and the two path-freeze PoCs (uncapped validity, revoked identity), TRSLSCA-2 in-PTB receipt (mint and consume in one PTB), TRSLSCA-3 admin-pause latch, TRSLSCA-4 bound-policy refusal (including the PDF bind → revoke → plain-gate path), TRSLSCA-7 overflow, TRSLSCA-8 rolling-window cases, TRSLSCA-9 binding checks |
+| `tests/spending_policy_tests.move` | 43 | happy path, sender gate, per-tx and daily limits, zero amount, allowlist (enforcement, empty list, add + dedupe), 24 h boundary, revoke (blocking, irreversibility), pause/unpause (admin and owner), stranger rejected, `set_limits` validation, proof happy path, proof requires binding, proof blocked after identity revocation, expired proof, paused policy issues no proof, identity-aware check after revocation, TRSLSCA-1 validity cap, settlement re-checks (happy path, owner pause, identity revoke, proof from another policy) and the two path-freeze PoCs (uncapped validity, revoked identity), TRSLSCA-2 in-PTB receipt (mint and consume in one PTB), TRSLSCA-3 admin-pause latch, TRSLSCA-4 bound-policy refusal (including the PDF bind → revoke → plain-gate path), TRSLSCA-7 `u128` lifetime total (seeded above `u64::MAX`, and 2^63 x 3 windows), TRSLSCA-8 rolling-window cases, TRSLSCA-9 binding checks |
 | `tests/agent_identity_tests.move` | 14 | sequential ids, owner/agent/metadata recorded, zero agent address, empty metadata, metadata rotation, reputation accrual, owner path for `record_action`, governor penalty via cap, penalty floor at zero, revoke idempotence, `assert_active` after revoke, `record_action` after revoke, `update_metadata` after revoke, owner-path revocation rejects a stranger |
 | `tests/mock_usdc_tests.move` | 1 | TRSLSCA-10: `init` freezes `CoinMetadata` and `TreasuryCap`; supply starts at zero |
-| **Total** | **57** | public API only; no module internals are poked |
+| **Total** | **58** | public API only; no module internals are poked |
 
 ### 15.3 Gaps
 
 - Events are not asserted (no event store in `sui::test_scenario`).
-- No fuzzing, property-based testing or gas metering; §4 is argued by inspection plus the 57 tests.
+- No fuzzing, property-based testing or gas metering; §4 is argued by inspection plus the 58 tests.
 - Nothing is exercised against a published package (`0x0`) or real Circle USDC; the currency is the `MOCK_USDC` fixture.
 - The `ApprovalProof` settlement flow is tested up to consumption; no test moves real funds.
 
 ---
 
-*Document version 4.4 — aligned with the remediated `remediation/hackenproof-2026` branch at its tip (package rename, `check_and_update` and `check_and_update_with_identity` in place of `evaluate_transfer`, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle settlement model, rolling 24 h ledger, 57 tests verified with `sui 1.85.2-e36218779b8c`). Supersedes rev. 3.3, which described `truslay_contracts` at commit `2309caf`. Prepared for HackenProof Contract No. 23112026/01.*
+*Document version 4.5 — aligned with the remediated `remediation/hackenproof-2026` branch at its tip (package rename, `check_and_update` and `check_and_update_with_identity` in place of `evaluate_transfer`, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle settlement model, rolling 24 h ledger, 58 tests verified with `sui 1.85.2-e36218779b8c`). Supersedes rev. 3.3, which described `truslay_contracts` at commit `2309caf`. Prepared for HackenProof Contract No. 23112026/01.*

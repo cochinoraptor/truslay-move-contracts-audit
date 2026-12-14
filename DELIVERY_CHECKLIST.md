@@ -11,16 +11,16 @@ audited is `main` at
 **Documentation revision:** 4.3 — aligned with the remediated code (package rename, two authorization
 paths, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause,
 `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle settlement
-model, rolling 24 h ledger, 57 tests).
+model, rolling 24 h ledger, 58 tests).
 
-**Status:** all 57 tests passing — `sui move build` exit 0, `sui move test` exit 0, verified with Sui
+**Status:** all 58 tests passing — `sui move build` exit 0, `sui move test` exit 0, verified with Sui
 CLI 1.85.2 (`sui 1.85.2-e36218779b8c`).
 
 ---
 
 ## 1. Deliverable checklist
 
-- [x] **Complete source code** — `sources/spending_policy.move` (801 lines) and
+- [x] **Complete source code** — `sources/spending_policy.move` (796 lines) and
       `sources/agent_identity.move` (354 lines), plus `sources/mock_usdc.move` (55 lines, test fixture,
       out of scope). SHA-256 recorded in §3.1.
 - [x] **`Move.toml` with dependencies** — `name = "agent_firewall"`, `edition = "2024.beta"`,
@@ -35,8 +35,8 @@ CLI 1.85.2 (`sui 1.85.2-e36218779b8c`).
       limitations, verification record.
 - [x] **Unit tests included and passing** — `tests/spending_policy_tests.move` (41 tests),
       `tests/agent_identity_tests.move` (13 tests) and `tests/mock_usdc_tests.move` (1 test),
-      **57 in total**, written against `sui::test_scenario` + `#[test_only]` clock helpers;
-      **57 passed, 0 failed** with `sui 1.85.2-e36218779b8c` (§3.2, `docs/TEST_REPORT.md`).
+      **58 in total**, written against `sui::test_scenario` + `#[test_only]` clock helpers;
+      **58 passed, 0 failed** with `sui 1.85.2-e36218779b8c` (§3.2, `docs/TEST_REPORT.md`).
 - [x] **`BUSINESS_LOGIC.md` in plain language (rev. 2.1)** — user flow, business rules, three worked
       examples, SDK/settlement integration, platform context (shared objects and sponsored gas, Circle
       USDC with six decimals, human-in-the-loop), and an explicit list of what this version does not do.
@@ -62,7 +62,7 @@ CLI 1.85.2 (`sui 1.85.2-e36218779b8c`).
 | `Move.toml` | Package manifest, framework dependency, edition | updated for `agent_firewall` |
 | `Move.lock` | Resolved dependency graph; pins `Sui` + `MoveStdlib` to `25e8dad32548bef9386a084f45e5ef233817d81b` (env `testnet`) | present |
 | `sources/agent_identity.move` | Registry, identity, metadata, reputation, revocation, `AdminCap` (354 lines) | in scope |
-| `sources/spending_policy.move` | Policy, limits, rolling window, allowlist, pause/revoke, atomic check, `ApprovalProof` (801 lines) | in scope |
+| `sources/spending_policy.move` | Policy, limits, rolling window, allowlist, pause/revoke, atomic check, `ApprovalProof` (796 lines) | in scope |
 | `sources/mock_usdc.move` | `MOCK_USDC` test currency (55 lines) | test fixture, out of scope |
 | `tests/agent_identity_tests.move` | Identity unit tests (13) | supporting evidence |
 | `tests/spending_policy_tests.move` | Policy unit tests (40, incl. remediation and boundary cases) | supporting evidence |
@@ -75,7 +75,7 @@ CLI 1.85.2 (`sui 1.85.2-e36218779b8c`).
 | `README.md` | Entry point: scope, digests, commands, layout | updated |
 | `LICENSE` | MIT licence (note: `Move.toml` declares BSL-1.1 — reconcile) | present |
 | `.gitignore` | Excludes `build/` | present |
-| `docs/TEST_REPORT.md` | Verbatim `sui --version` / `build` / `test` output for the 57 tests | updated |
+| `docs/TEST_REPORT.md` | Verbatim `sui --version` / `build` / `test` output for the 58 tests | updated |
 | `docs/COVERAGE_MATRIX.md` | Edge cases: tests, gaps G1–G10, limitations | updated |
 | `docs/DELIVERY_INDEX.md` | Clause 2.3 → artefact map | updated |
 | `docs/LAYER7_ANCHORING.md` | Layer-7 anchoring boundary | updated |
@@ -94,7 +94,7 @@ The audited modules were not edited during the documentation pass.
 | File | SHA-256 |
 |---|---|
 | `sources/agent_identity.move` | `89cb20ce9a580c8addd992ebcaa2dd14e3f13466cd9261236953aeb67c598db2` |
-| `sources/spending_policy.move` | `c26128917330c44dade033bd3381253a73778e2b6243f141c475494754886e77` |
+| `sources/spending_policy.move` | `4846195e6886e80cf95bd6de7a9188a9ee5ecec61ffff7bd147c7053552c9892` |
 | `sources/mock_usdc.move` | `7560c8904b581b74305d2d6d0417cdfdbe48cb50923d682cc06af6f7f245bf88` |
 
 Reproduce with `sha256sum sources/*.move`.
@@ -108,7 +108,7 @@ Reproduce with `sha256sum sources/*.move`.
 | Secrets / credentials scan | manual review of both modules and `Move.toml` | none found |
 | External dependencies limited to the Sui framework | `Move.toml` review | confirmed |
 | **Build** | `sui move build` with `sui 1.85.2-e36218779b8c` | **exit 0** — no errors; 18 linter warnings (19 before the TRSLSCA-6 deletion removed `WC09011`) |
-| **Unit tests executed** | `sui move test` with `sui 1.85.2-e36218779b8c` | **57 passed, 0 failed** — `Test result: OK. Total tests: 57; passed: 57; failed: 0`, exit 0 |
+| **Unit tests executed** | `sui move test` with `sui 1.85.2-e36218779b8c` | **58 passed, 0 failed** — `Test result: OK. Total tests: 58; passed: 58; failed: 0`, exit 0 |
 | Test-harness fix | two `EC04007` incompatible-type errors in `tests/spending_policy_tests.move` (admin cap of the wrong module) | fixed inside `tests/` only; the two `AdminCap` structs were not merged |
 | Source digests after the run | `sha256sum sources/*.move` | identical to §3.1 |
 
@@ -183,19 +183,19 @@ Updated every Markdown artifact to match branch `remediation/hackenproof-2026`. 
 
 Documented the implemented TRSLSCA-1 fix: code 14 is `EValidityTooLong`; `consume_approval_proof`
 and `proof_is_valid` take `&SpendingPolicy<T>` and `&AgentIdentity` and run the five checks;
-`consume_approval_proof_checked` was removed. Test count is 57. Updated `SPECIFICATION.md`,
+`consume_approval_proof_checked` was removed. Test count is 58. Updated `SPECIFICATION.md`,
 `README.md`, `BUSINESS_LOGIC.md`, `docs/COVERAGE_MATRIX.md`, `docs/DELIVERY_INDEX.md`,
 `REMEDIATION_SUMMARY.md`, `docs/TEST_REPORT.md` and this checklist. No `.move` file changed.
 
 | Document | Change |
 |---|---|
-| `README.md` | New digests, line counts, 57 tests, atomic proof receipt with policy/identity re-checks, fail-closed legacy gate, rolling window |
-| `SPECIFICATION.md` | Rev. 4.3: `ApprovalProof` `key` only; `EValidityTooLong`; abort codes 14–19 and `ENotAuthorized`; constants; `bind_identity` owner/already-bound checks; admin-pause flag; `EIdentityRequired`; rolling window; 57 tests; counted objects |
+| `README.md` | New digests, line counts, 58 tests, atomic proof receipt with policy/identity re-checks, fail-closed legacy gate, rolling window |
+| `SPECIFICATION.md` | Rev. 4.3: `ApprovalProof` `key` only; `EValidityTooLong`; abort codes 14–19 and `ENotAuthorized`; constants; `bind_identity` owner/already-bound checks; admin-pause flag; `EIdentityRequired`; rolling window; 58 tests; counted objects |
 | `BUSINESS_LOGIC.md` | Rev. 2.3: rolling 24 h budget, owner-match binding, in-PTB settlement re-checks, fail-closed legacy gate |
-| `DELIVERY_CHECKLIST.md` | Rev. 4.3: commit, digests, line counts, 57 tests, clean tree, open items |
-| `docs/TEST_REPORT.md` | New run: 57 tests, current digests and warning set |
+| `DELIVERY_CHECKLIST.md` | Rev. 4.3: commit, digests, line counts, 58 tests, clean tree, open items |
+| `docs/TEST_REPORT.md` | New run: 58 tests, current digests and warning set |
 | `docs/COVERAGE_MATRIX.md` | Remediation paths marked Tested; G6 closed; G10 narrowed; limitations updated |
-| `docs/DELIVERY_INDEX.md` | New commit, digests, line counts, 57 tests, remediation row |
+| `docs/DELIVERY_INDEX.md` | New commit, digests, line counts, 58 tests, remediation row |
 | `docs/LAYER7_ANCHORING.md` | `ApprovalProof` abilities and settlement re-checks |
 | `AUDIT_FINDINGS_INTERNAL.md` | Status of INT-001a and INT-006 against the remediated code; counts |
 | `REMEDIATION_SUMMARY.md` | Verified against the final code |
@@ -205,7 +205,7 @@ and `proof_is_valid` take `&SpendingPolicy<T>` and `&AgentIdentity` and run the 
 Implemented option (b): deleted `expire_approval_proof` and `transfer_approval_proof`, removed the
 `ApprovalProofExpired` event, and removed `store` from `ApprovalProof` so the proof cannot leave its
 PTB. Documentation now states that the proof is an atomic, in-PTB receipt. The transfer test was
-deleted; the three TRSLSCA-1 settlement tests now mint and consume in one PTB. Test count is 57.
+deleted; the three TRSLSCA-1 settlement tests now mint and consume in one PTB. Test count is 58.
 
 ### 6.4 TRSLSCA-6 dead-code removal (2026-12-14)
 
@@ -213,8 +213,17 @@ Deleted the unused `AgentRegistry.governor` field, the `governor()` view and the
 from `sources/agent_identity.move`: `-11` lines (365 → 354) and one warning (`WC09011`) fewer. `AdminCap`
 still has `key, store`. The new SHA-256 is in §3.1. Documentation now records the
 operational mitigation: the global `AdminCap` is a centralized control point, and in production it will
-be held by a multisig or governance object, as recommended by HackenProof. Test count stays 57; no test
+be held by a multisig or governance object, as recommended by HackenProof. Test count stays 58; no test
 referenced the removed items.
+
+### 6.5 TRSLSCA-7 `u128` lifetime total (2026-12-14)
+
+Widened `SpendingPolicy.total_spent` to `u128` and changed the debit to `policy.total_spent +
+(amount as u128)`; the `ESpendOverflow` guard and constant (16) were deleted. Codes 17–19 keep their
+numbers and 16 is a gap. The view `total_spent()` now returns `u128` (ABI change for integrators).
+`set_totals_for_testing` takes `u128`. `spend_overflow_aborts` was deleted and replaced by
+`total_spent_widens_past_u64_max` and `total_spent_accumulates_across_windows`. Test count 57 → 58
+(43 policy + 14 identity + 1 mock). New SHA-256 and line count (796) in section 3.1.
 
 ### 6.2 Original rewrite (2026-12-04)
 
@@ -237,5 +246,5 @@ remediation, 16 hours for the remediation check.
 
 ---
 
-*Document version 4.3 — aligned with the remediated `agent_firewall` package (57 tests, `sui 1.85.2`).
+*Document version 4.4 — aligned with the remediated `agent_firewall` package (58 tests, `sui 1.85.2`).
 Revision 1.4 described `truslay_contracts` at `2309caf` with 23 tests.*

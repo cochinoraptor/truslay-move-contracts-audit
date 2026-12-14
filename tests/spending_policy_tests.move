@@ -842,29 +842,78 @@ module agent_firewall::spending_policy_tests {
         scenario.end();
     }
 
-    // ===== Regression: TRSLSCA-7 overflow guard =====
+    // ===== Regression: TRSLSCA-7 u128 lifetime total =====
 
-    /// REGRESSION TRSLSCA-7: a `total_spent` that cannot absorb the amount aborts
-    /// with `ESpendOverflow` instead of wrapping.
+    /// REGRESSION TRSLSCA-7: a lifetime total above `u64::MAX` still accepts a
+    /// spend. Before the widening this aborted with `ESpendOverflow`.
     #[test]
-    #[expected_failure(abort_code = 16, location = agent_firewall::spending_policy)]
-    fun spend_overflow_aborts() {
+    fun total_spent_widens_past_u64_max() {
         let mut scenario = test_scenario::begin(ADMIN);
         setup(&mut scenario, 100, 1000, false);
         scenario.next_tx(AGENT);
         {
             let mut policy = take_policy(&scenario);
-            // 15 units of headroom left on the u64 lifetime total.
             spending_policy::set_totals_for_testing<SUI>(
-                &mut policy, 0xFFFF_FFFF_FFFF_FFF0, 0,
+                &mut policy, 0xFFFF_FFFF_FFFF_FFFF, 0,
             );
             let clock = clock::create_for_testing(scenario.ctx());
             spending_policy::check_and_update(
                 &mut policy, 100, RECIPIENT, &clock, scenario.ctx(),
             );
             clock::destroy_for_testing(clock);
+            assert!(
+                spending_policy::total_spent(&policy) == 0x1_0000_0000_0000_0063u128,
+                620,
+            );
             test_scenario::return_shared(policy);
         };
+        scenario.end();
+    }
+
+    /// REGRESSION TRSLSCA-7, reported vector: with both limits at 2^63 the agent
+    /// pushes `total_spent` past `u64::MAX` inside two windows. The third spend
+    /// must still succeed, and the sum must stay exact.
+    #[test]
+    fun total_spent_accumulates_across_windows() {
+        let max = 1u64 << 63;
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, max, max, false);
+        let mut clock = clock::create_for_testing(scenario.ctx());
+        // Window 1 at t = 0.
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            spending_policy::check_and_update(
+                &mut policy, max, RECIPIENT, &clock, scenario.ctx(),
+            );
+            test_scenario::return_shared(policy);
+        };
+        // One day and 1 ms later: the first spend is outside the window.
+        clock::set_for_testing(&mut clock, MS_PER_DAY + 1);
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            spending_policy::check_and_update(
+                &mut policy, max, RECIPIENT, &clock, scenario.ctx(),
+            );
+            test_scenario::return_shared(policy);
+        };
+        // Total is now 2^64. Before the widening, this third spend aborted.
+        let third = 2 * (MS_PER_DAY + 1);
+        clock::set_for_testing(&mut clock, third);
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            spending_policy::check_and_update(
+                &mut policy, max, RECIPIENT, &clock, scenario.ctx(),
+            );
+            assert!(
+                spending_policy::total_spent(&policy) == 0x1_8000_0000_0000_0000u128,
+                621,
+            );
+            test_scenario::return_shared(policy);
+        };
+        clock::destroy_for_testing(clock);
         scenario.end();
     }
 

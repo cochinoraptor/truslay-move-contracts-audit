@@ -5,7 +5,7 @@ justification for why it cannot be exercised by a Move unit test. Test names are
 in `tests/`; results are in [`TEST_REPORT.md`](TEST_REPORT.md).
 
 Code state: remediated `agent_firewall` package on branch `remediation/hackenproof-2026`, at the
-branch tip. Reference run: `sui 1.85.2-e36218779b8c`, **57 tests passed, 0 failed**, build exit 0.
+branch tip. Reference run: `sui 1.85.2-e36218779b8c`, **58 tests passed, 0 failed**, build exit 0.
 
 ## 1. Spending policy — limits and the atomic gate
 
@@ -114,7 +114,7 @@ branch tip. Reference run: `sui 1.85.2-e36218779b8c`, **57 tests passed, 0 faile
 | **Reentrancy** | **N/A** | Move has no external calls, no dynamic dispatch, no fallback and no callbacks. A PTB can compose calls, but a transaction is atomic and cannot interleave with itself. The closest relative — approval separated from payment — is addressed by the same-PTB gate (`check_and_update`) and the single-use `ApprovalProof`. |
 | **Signature replay** | **N/A** | The package verifies no signature, nonce or digest of its own; transaction authenticity is Sui's ed25519 scheme with built-in replay protection. `ApprovalProof` is consumed by value, not by signature. |
 | **Proof replay across policies or identities** | **Covered by tests** | `consume_approval_proof` compares `proof.policy_id` and `proof.agent_id` with the supplied policy and identity (cases C4, C5). There is no unchecked consume path. |
-| **Integer overflow / underflow** | **Covered** | All arithmetic is `u64` and subtraction-based (`max_daily - window_spent`, saturating `penalize`), with an explicit guard on `total_spent` (`ESpendOverflow`). The two unchecked additions are unreachable (`SPECIFICATION.md` §14.4). |
+| **Integer overflow / underflow** | **Covered** | Window arithmetic is `u64` and subtraction-based (`max_daily - window_spent`, saturating `penalize`); the lifetime total is `u128` (TRSLSCA-7), so it cannot overflow. The two unchecked additions are unreachable (`SPECIFICATION.md` §14.4). |
 | **Access control bypass** | **Covered by tests** | Cases 2, 10, 20, 21, 25, 26, 36, 43–46, plus C2–C4 and `bind_identity_rejects_foreign_owner` / `bind_identity_rejects_second_identity`. |
 | **Denial of service by unbounded work** | **Covered by construction** | Allowlist capped at 128; metadata capped at 512 bytes; the spend ledger is capped at 64 entries. `record_action`'s `kind` string is unbounded but caller-paid and limited to the identity owner or agent. |
 | **Shared-object contention** | **Not testable in a unit test** | Requires a network with concurrent transactions (`SPECIFICATION.md` §7, item 6). |
@@ -143,12 +143,12 @@ branch tip. Reference run: `sui 1.85.2-e36218779b8c`, **57 tests passed, 0 faile
 
 ## 8. Summary
 
-- **57 tests run**, all passing: 42 in the policy suite, 14 in the identity suite, 1 in the mock
+- **58 tests run**, all passing: 43 in the policy suite, 14 in the identity suite, 1 in the mock
   currency suite.
 - **The remediation paths are covered**: the in-PTB settlement re-checks, the two path-freeze PoCs
   and the 5-minute cap (TRSLSCA-1), the atomic receipt (TRSLSCA-2), proof
   hand-off (TRSLSCA-2), the admin-pause latch (TRSLSCA-3), the fail-closed legacy gate (TRSLSCA-4),
-  the sender check on `record_action` (TRSLSCA-5), the overflow guard (TRSLSCA-7), the rolling window
+  the sender check on `record_action` (TRSLSCA-5), the `u128` lifetime total (TRSLSCA-7), the rolling window
   and its boundary bypass (TRSLSCA-8), binding checks (TRSLSCA-9) and the frozen mock handles
   (TRSLSCA-10).
 - **Open gaps**: G1–G4 and G7–G10, plus W-1. G5 and G6 are closed. None is a security hole in the shipped
@@ -166,7 +166,7 @@ branch tip. Reference run: `sui 1.85.2-e36218779b8c`, **57 tests passed, 0 faile
 | TRSLSCA-4 | Legacy gate fails closed on a bound policy | `check_and_update_rejects_bound_policy`, `check_and_update_rejects_bound_revoked_policy` |
 | TRSLSCA-5 | `record_action` sender check | `record_action_rejects_stranger`, `record_action_allows_agent`, `record_action_allows_owner` |
 | TRSLSCA-6 | Dead `governor` field, `governor()` view and `ENotAdmin` removed; multisig note added | — |
-| TRSLSCA-7 | `total_spent` overflow guard | `spend_overflow_aborts` |
+| TRSLSCA-7 | `total_spent` is `u128`; guard and `ESpendOverflow` removed | `total_spent_widens_past_u64_max`, `total_spent_accumulates_across_windows` |
 | TRSLSCA-8 | Rolling 24 h ledger | `window_boundary_does_not_double_budget`, `window_prorated_carry_bypass_aborts`, `window_reopens_after_two_days` |
 | TRSLSCA-9 | Binding owner check and single binding | `bind_identity_rejects_foreign_owner`, `bind_identity_rejects_second_identity` |
 | TRSLSCA-10 | Mock handles frozen | `init_freezes_metadata_and_treasury` |
