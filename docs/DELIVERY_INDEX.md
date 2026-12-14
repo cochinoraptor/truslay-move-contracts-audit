@@ -65,8 +65,7 @@ mis-described the code under review. What changed:
   attestation a settlement service chooses to honour;
 - test count **23 → 35** (22 + 13), and the reference run moved to `sui 1.85.2-e36218779b8c`;
 - the two known caveats recorded: `ApprovalProof` is an internal capability, not a Circle-verified
-  signature; `record_action` is permissionless (documented limitation, `AdminCap` parameter planned
-  for Q1 2027).
+  signature; `record_action` is self-reported (later restricted to the identity owner and agent).
 
 `docs/TEST_REPORT.md` is authoritative for build and test output; `SPECIFICATION.md` §12 and
 `DELIVERY_CHECKLIST.md` §3 summarise it and link to it.

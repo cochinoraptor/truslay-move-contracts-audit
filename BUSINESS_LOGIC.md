@@ -213,7 +213,7 @@ Written for the audit sponsor and for operations, so no one assumes a guarantee 
 |---|---|
 | **The legacy atomic gate ignores the identity** | `check_and_update` checks the policy but not the identity's kill switch; revoking the identity does not stop that path. Use `check_and_update_with_identity`, and pause/revoke the policy in an incident. |
 | **A proof is not a Circle-verified signature** | Sui has no ERC-20 allowance and Circle's USDC exposes no `approve`. The proof is honoured only by a settlement service that chooses to check it. |
-| **`record_action` is permissionless** | Anyone can increment an active identity's reputation and emit an action event. Reputation is self-reported, corrected only by the admin's `penalize`. Fix planned for Q1 2027 (add the `AdminCap` parameter). |
+| **Reputation is self-reported** | Only the identity's owner or its agent may call `record_action`, so no third party can inflate the score. The score is still self-reported and is corrected only by the admin's `penalize`. |
 | **No refund for an unused proof** | The budget is charged at issuance; an abandoned or expired proof burns that window capacity. Fail-closed by design. |
 | **No key rotation in place** | The agent address is immutable; rotation means a new identity and a new policy. |
 | **No rolling 24 h window guarantee** | The window restarts on first use after expiry, so two full budgets can be spent minutes apart across a boundary. |

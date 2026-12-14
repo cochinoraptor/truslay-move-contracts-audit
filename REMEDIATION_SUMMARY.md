@@ -4,14 +4,14 @@ Branch: `remediation/hackenproof-2026`
 Base commit: `3088b55` (frozen state that was audited)
 Scope: Truslay Move contracts (`agent_firewall`)
 
-All 10 findings are addressed. The test suite has 51 tests, and all 51 pass on the
+All 10 findings are addressed. The test suite has 54 tests, and all 54 pass on the
 branch head.
 
 ## Fixes
 
 | ID | Severity | Fix | Commit |
 | --- | --- | --- | --- |
-| TRSLSCA-1 | Medium | Proof lifetime is capped at `MAX_PROOF_VALIDITY_MS` (5 min). New `consume_approval_proof_checked` re-checks the policy and the identity kill switch at settlement. | `266c59e` |
+| TRSLSCA-1 | Medium | Proof lifetime is capped at `MAX_PROOF_VALIDITY_MS` (5 min). New `consume_approval_proof_checked` re-checks the policy and the identity kill switch at settlement, and asserts that the proof's `policy_id` and `agent_id` match the supplied policy (`EIdentityMismatch`). | `266c59e`, binding checks in `fix(hackenproof): bind approval proofs to their policy and identity` |
 | TRSLSCA-2 | Low | `ApprovalProof` now has `store`, and `transfer_approval_proof` moves it out of the minting PTB to the settlement service. | `1591b5b` |
 | TRSLSCA-3 | Low | New `paused_by_admin` flag. `unpause_policy_as_owner` aborts with `EPausedByAdmin` when the admin set the pause. `pause_policy_as_owner` also aborts with `EPausedByAdmin`, because re-pausing used to overwrite the flag with `false` and let the owner lift an admin pause. Only the admin cap clears it. | `bd0f52e`, fix in `fix(hackenproof): TRSLSCA-3 - Prevent owner from bypassing admin pause` |
 | TRSLSCA-4 | Low | `check_and_update` fails closed (`EIdentityRequired`) once a policy is bound to an identity. Callers must use `check_and_update_with_identity`, which enforces the kill switch. | `35236d4` |
@@ -34,9 +34,10 @@ branch head.
 
 ## Residual notes
 
-- TRSLSCA-1 is reduced, not removed: a proof lives at most 5 minutes. Full
-  protection needs the settlement service to call `consume_approval_proof_checked`
-  (policy and identity supplied) instead of `consume_approval_proof`.
+- TRSLSCA-1 needs the settlement service to call `consume_approval_proof_checked`
+  (policy and identity supplied) instead of `consume_approval_proof`. The checked
+  path rejects a proof from another policy or identity, so a proof cannot be
+  replayed against a different live policy.
 - TRSLSCA-8 uses a rolling ledger, not a prorated carry. The budget is the sum of
   every spend whose timestamp is inside `(now - 24h, now]`, and a spend stops
   counting exactly 24h after it happens. Enforced limit: no set of spends less
@@ -52,11 +53,13 @@ branch head.
 
 ## Final test result
 
-`sui move test` → `Test result: OK. Total tests: 51; passed: 51; failed: 0`
+`sui move test` → `Test result: OK. Total tests: 54; passed: 54; failed: 0`
 
 Regression tests: `owner_cannot_overwrite_admin_pause`, `owner_cannot_lift_admin_pause`
 (TRSLSCA-3), `proof_validity_above_cap_aborts`, `proof_validity_zero_aborts`,
-`checked_consume_blocked_after_identity_revoke` (TRSLSCA-1),
+`checked_consume_blocked_after_identity_revoke`, `checked_consume_happy_path`,
+`checked_consume_blocked_after_owner_pause`,
+`checked_consume_rejects_proof_from_other_policy` (TRSLSCA-1),
 `transfer_approval_proof_moves_object` (TRSLSCA-2),
 `record_action_rejects_stranger`, `record_action_allows_agent` (TRSLSCA-5),
 `check_and_update_rejects_bound_policy` (TRSLSCA-4), `spend_overflow_aborts`

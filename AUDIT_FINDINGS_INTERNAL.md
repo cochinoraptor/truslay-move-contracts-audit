@@ -32,7 +32,7 @@ entry below states the original issue, its status now, and the code that decides
 | INT-013 | Revocation irreversible, no reactivation | LOW | **Accepted by design** | `revoked` latches in both modules; D7/D14 decisions |
 | INT-014 | Unused `_ctx`; abort code `0` collided across modules | LOW | **Mostly resolved** | Codes are 1–6 and 1–13 (no `0`); `bind_identity`'s `ctx` is still unused (`WC09002`) |
 | INT-015 | `assert_active` / `verify_agent` had no caller | INFO | **Resolved** | Called from `spending_policy` |
-| INT-016 | `record_action` is permissionless (new in the rewrite) | MEDIUM | **Open, documented** | No `&AdminCap`, no sender check; only `!revoked` |
+| INT-016 | `record_action` was permissionless (new in the rewrite) | MEDIUM | **Resolved (TRSLSCA-5)** | `ctx.sender()` must be `identity.owner` or `identity.agent` (`ENotAuthorized`) |
 | INT-017 | `ApprovalProof` is not a Circle-verified signature (new) | HIGH (design) | **Open, documented** | No allowance on Sui; only the same-PTB gate restricts payment |
 | INT-018 | Two `AdminCap`s + an unconstrained `UpgradeCap` (new) | MEDIUM | **Open, operational** | Both caps minted to the publisher in `init`; nothing constrains upgrades |
 
@@ -147,19 +147,18 @@ expired at issuance and the budget is already debited.
 identity, D14 for policy). It means a mistaken revocation costs a new identity and a new policy, and
 that an identity cannot be reused after an incident.
 
-### INT-016 — `record_action` is permissionless (MEDIUM)
+### INT-016 — `record_action` accepts only the identity owner and agent (MEDIUM, resolved)
 
 ```move
 public fun record_action(identity: &mut AgentIdentity, kind: String, amount: u64,
-                         recipient: address, clock: &Clock) { ... }
+                         recipient: address, clock: &Clock, ctx: &TxContext) { ... }
 ```
 
-No `&AdminCap`, no `ctx.sender()` check — only `assert_active`. Any caller can increment an active
-identity's `reputation` and emit a fabricated `AgentAction`. Consequences: reputation and the action
-log are self-reported and must not be treated as independently verified; the governor's `penalize`
-is a correction, not a proof. **Documented limitation; scheduled to be closed in Q1 2027** by adding
-an `AdminCap` parameter (or a signer check) to this function. The change is additive in call shape but
-breaking for the firewall's call sites, so it is batched with the Q1 2027 integration.
+The function asserts `ctx.sender() == identity.owner || ctx.sender() == identity.agent`
+(`ENotAuthorized`) before `assert_active`. No third party can increment an active identity's
+`reputation` or emit a fabricated `AgentAction`. The score is still self-reported by the owner and
+agent, so it must not be treated as independently verified; the governor's `penalize` is a
+correction, not a proof. Closed as TRSLSCA-5; the firewall must pass `ctx` at its call sites.
 
 ### INT-017 — a proof is not a Circle-verified authorization (HIGH, design)
 
@@ -193,7 +192,7 @@ pair (G5, G6).
 1. **Move the firewall to `check_and_update_with_identity`** (INT-001a) — smallest change, restores the
    kill switch on the live path.
 2. **Decide the governance disposition** (INT-018) — caps to a multisig, upgrade policy fixed.
-3. **Gate `record_action`** (INT-016) — Q1 2027, with the `AdminCap` parameter.
+3. **Gate `record_action`** (INT-016) — done: the sender must be the identity owner or agent.
 4. **State the settlement contract for proofs** (INT-017) — write down that the consumer must check
    `proof_amount` / `proof_recipient` / `proof_policy_id` / `proof_is_valid`, and that it must not
    replace the atomic gate.

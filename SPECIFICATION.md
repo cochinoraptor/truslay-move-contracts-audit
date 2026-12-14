@@ -177,10 +177,10 @@ Owner path, for when the owner does not hold the `AdminCap` (custody or multisig
 #### `record_action`
 
 ```move
-public fun record_action(identity: &mut AgentIdentity, kind: String, amount: u64, recipient: address, clock: &Clock)
+public fun record_action(identity: &mut AgentIdentity, kind: String, amount: u64, recipient: address, clock: &Clock, ctx: &TxContext)
 ```
 
-Records an action (a payment, an approval, …), `assert_active` first (`EAgentRevoked`), then `reputation += 1` and `AgentAction` emitted. **Deliberately takes no `&AdminCap`** and performs no sender check: it is permissionless (§14.2).
+Records an action (a payment, an approval, …). Asserts `ctx.sender()` is the identity's `owner` or its `agent` (`ENotAuthorized`), then `assert_active` (`EAgentRevoked`), then `reputation += 1` and `AgentAction` is emitted. It takes no `&AdminCap`: the identity owner and its agent are the only callers (§14.2).
 
 #### `penalize`
 
@@ -249,7 +249,7 @@ The identity-aware variant `check_and_update_with_identity` closes the gap on pa
 | `8` | `EZeroAddress` | Zero address as `agent` (creation) or as `recipient` (allowlist/check). |
 | `9` | `ENotOwner` | Owner-gated pause/unpause caller is not `policy.owner`. |
 | `10` | `EProofExpired` | `consume_approval_proof` after expiry; `expire_approval_proof` before expiry. |
-| `11` | `EIdentityMismatch` | Bound id differs from the supplied identity's, or the identity's `agent` is not `policy.agent`. |
+| `11` | `EIdentityMismatch` | Bound id differs from the supplied identity's, the identity's `agent` is not `policy.agent`, or the proof's `policy_id` / `agent_id` does not match the supplied policy. |
 | `12` | `ETooManyRecipients` | Allowlist already holds `MAX_RECIPIENTS`. |
 | `13` | `EIdentityNotBound` | Proof or identity-aware check on a policy with `identity_bound == false`. |
 
@@ -412,7 +412,7 @@ public fun generate_approval_proof<T>(
 
 Runs the same control sequence as `check_and_update_with_identity` (sender, binding, kill switch, policy state, budget, allowlist), debits the window via `validate_and_debit`, increments `policy.nonce`, then builds the proof with `policy_id`, `policy_nonce`, `agent_id = policy.agent_identity_id`, `agent = ctx.sender()`, `amount`, `recipient`, `issued_at_ms = now`, `expires_at_ms = now + validity_ms`. Emits `SpendApproved` then `ApprovalProofIssued`, and returns the proof.
 
-`validity_ms` is **not** validated: `0` yields a proof that is already expired at settlement, and `now + validity_ms` is an unchecked add (§14.4). Budget spent on an unused or expired proof is not refunded — the policy fails closed instead of returning capacity.
+`validity_ms` must be greater than `0` and at most `MAX_PROOF_VALIDITY_MS` (300,000 ms); otherwise the call aborts with `EInvalidValidity`. `now + validity_ms` is an unchecked add (§14.4). Budget spent on an unused or expired proof is not refunded — the policy fails closed instead of returning capacity.
 
 #### `consume_approval_proof`
 
@@ -423,6 +423,16 @@ public fun consume_approval_proof(proof: ApprovalProof, clock: &Clock)
 Asserts `clock.timestamp_ms() <= proof.expires_at_ms` (`EProofExpired`), emits `ApprovalProofConsumed { policy_id, proof_id, amount, recipient }`, destructures and `object::delete`s the `UID`. Single use is enforced by the type system: the object is destroyed, so the same proof cannot be presented twice.
 
 It does **not** re-read the policy, re-check the allowlist, or compare the amount with the budget. It is a burn plus an event; a settlement service must verify the proof's fields through the views (`proof_amount`, `proof_recipient`, `proof_policy_id`, `proof_is_valid`) before it honours them (§8).
+
+#### `consume_approval_proof_checked`
+
+```move
+public fun consume_approval_proof_checked<T>(
+    policy: &SpendingPolicy<T>, identity: &AgentIdentity, proof: ApprovalProof, clock: &Clock,
+)
+```
+
+Settlement path for when the prover and the settler are different parties. It asserts that the policy is not revoked or paused (`EPolicyRevoked`, `EPolicyPaused`), that the identity is bound to the policy and active (`assert_identity_binding`), that `proof.policy_id` equals `object::id(policy)` and `proof.agent_id` equals `policy.agent_identity_id` (`EIdentityMismatch`), and only then calls `consume_approval_proof`. A proof minted under one policy therefore cannot be settled against a different live policy.
 
 #### `expire_approval_proof`
 
@@ -524,7 +534,7 @@ Properties of every reachable state, established by reading the code and exercis
 | **INV-8** | A revoked policy can never spend again. | `revoke` zeroes both limits **and** latches `revoked`; every spend and configuration path asserts `!revoked`. |
 | **INV-9** | A `SpendingPolicy` / `AgentIdentity` can be neither copied nor destroyed, so one creation yields exactly one budget and one identity. | `key` only, no `copy`/`drop`, no destructor outside the module. |
 | **INV-10** | Every identity-aware approval is preceded by `agent_identity::assert_active`. | `assert_identity_binding` is called by `check_and_update_with_identity` and `generate_approval_proof`, and `assert_active` is its last step. |
-| **INV-11** | An `ApprovalProof` authorizes exactly one `(policy, recipient, amount)` pair and can be consumed at most once. | Fields are immutable, `key` without `drop`, and `consume`/`expire` delete the `UID`. |
+| **INV-11** | An `ApprovalProof` authorizes exactly one `(policy, recipient, amount)` pair and can be consumed at most once. | Fields are immutable, `key` without `drop`, and `consume`/`expire` delete the `UID`. `consume_approval_proof_checked` compares the proof's `policy_id` and `agent_id` with the supplied policy. |
 | **INV-12** | A failed check leaves the policy untouched (no partial debit, no window roll). | Sui reverts the whole transaction on abort, including the roll and the increments. |
 
 ### 4.2 Boundaries that are **not** invariants
@@ -535,7 +545,7 @@ Properties of every reachable state, established by reading the code and exercis
 | `window_spent` equals USDC actually moved | **False** | It counts approvals; the module never sees a `Coin`. |
 | A proof is a Circle-verifiable authorization | **False** — it is an internal capability | §8, §14.1. |
 | The daily window is a strict rolling 24 h | **False** | The window restarts at `now` on the first check after expiry, so two full budgets can be spent minutes apart across a boundary (§14.4). |
-| `reputation` is an independently verified score | **False** | `record_action` is permissionless (§14.2). |
+| `reputation` is an independently verified score | **False** | Only the identity owner or its agent may record, but the score is self-reported (§14.2). |
 | An agent can rotate its key in place | **False** | `agent` is immutable; rotation needs a new identity and a new policy. |
 | The published bytecode is the audited bytecode forever | **False by default** | The `UpgradeCap` is unconstrained (§10). |
 
@@ -551,7 +561,7 @@ Authorization is **field-based**, not ownership-based, because both objects are 
 | `agent_identity::update_metadata` | `&AdminCap` | cap holder |
 | `agent_identity::revoke_agent` | `&AdminCap` | cap holder |
 | `agent_identity::revoke_agent_as_owner` | `ctx.sender() == identity.owner` | identity owner |
-| `agent_identity::record_action` | permissionless, requires `!revoked` | anyone (documented limitation, §14.2) |
+| `agent_identity::record_action` | `ctx.sender() == identity.owner` or `identity.agent`, and `!revoked` | identity owner or its agent (§14.2) |
 | `agent_identity::penalize` | `&AdminCap` | cap holder |
 | `spending_policy::create_policy` | `&AdminCap` | cap holder |
 | `spending_policy::bind_identity`, `add_recipient`, `remove_recipient`, `set_limits`, `revoke`, `pause_policy`, `unpause_policy` | `&AdminCap` | cap holder |
@@ -656,7 +666,7 @@ The proof is an on-chain attestation that a settlement service **chooses** to ho
 | Configuration cost | `add_recipient` scans (`contains`) then pushes: O(n²) to fill a policy, paid once by the admin and bounded by 128. |
 | Proof cost | One object creation per proof, plus one event per proof. Proofs that are never consumed or expired remain as objects; the holder is responsible for cleanup via `expire_approval_proof`. |
 | Contention | Every spend serializes on the shared policy object (§7, item 6). |
-| Worst-case inputs | `metadata_uri` is capped at 512 bytes; `kind` in `record_action` is an unbounded `String` (caller-paid, permissionless). |
+| Worst-case inputs | `metadata_uri` is capped at 512 bytes; `kind` in `record_action` is an unbounded `String` (caller-paid; only the identity owner or agent may call it). |
 
 ---
 
@@ -811,9 +821,9 @@ Stated plainly, because the audit must not assume a guarantee the code does not 
 
 The proof is honored only by a settlement service that chooses to honor it. Sui has no ERC-20 allowance and Circle's `usdc::USDC` exposes no `approve`, so nothing at the Circle level consumes or verifies the proof. Any integration that treats a proof as permission to skip the atomic gate removes the only on-chain enforcement in the package (§8.2).
 
-### 14.2 `record_action` is permissionless
+### 14.2 `record_action` is self-reported, not independently verified
 
-It takes no `&AdminCap` and performs no sender check; it only requires `!revoked`. Any caller can therefore increment any active identity's `reputation` and emit a fabricated `AgentAction`. Reputation must be treated as self-reported, not as an independently verified score; `penalize` (admin-only) is the governor's correction. This is a **documented limitation**, scheduled to be closed in Q1 2027 by adding an `AdminCap` parameter (or a signer check) to `record_action`.
+Only the identity's `owner` or its `agent` may call it (`ENotAuthorized`), and it requires `!revoked`. A third party cannot increment another identity's `reputation` or emit a fabricated `AgentAction`. The score is still self-reported: the owner and the agent control what they record, and `penalize` (admin-only) is the governor's correction. Treat `reputation` as a hint, never as an independently verified score.
 
 ### 14.3 No credential on-chain
 

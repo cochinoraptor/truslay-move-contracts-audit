@@ -941,6 +941,146 @@ module agent_firewall::spending_policy_tests {
         scenario.end();
     }
 
+    /// REGRESSION TRSLSCA-1: the checked path settles a valid proof while the
+    /// policy is live and the bound identity is active.
+    #[test]
+    fun checked_consume_happy_path() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        let _agent_id = setup_bound(&mut scenario, 100, 1000);
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            let identity: AgentIdentity = scenario.take_shared();
+            let clock = clock::create_for_testing(scenario.ctx());
+            let proof = spending_policy::generate_approval_proof<SUI>(
+                &mut policy, &identity, 40, RECIPIENT, 60_000, &clock, scenario.ctx(),
+            );
+            // Hand the proof to the settler.
+            spending_policy::transfer_approval_proof(proof, ADMIN);
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(identity);
+            test_scenario::return_shared(policy);
+        };
+        scenario.next_tx(ADMIN);
+        {
+            let proof: ApprovalProof = scenario.take_from_sender();
+            let policy: SpendingPolicy<SUI> = scenario.take_shared();
+            let identity: AgentIdentity = scenario.take_shared();
+            let mut clock = clock::create_for_testing(scenario.ctx());
+            clock::set_for_testing(&mut clock, 1_000);
+            spending_policy::consume_approval_proof_checked<SUI>(
+                &policy, &identity, proof, &clock,
+            );
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(identity);
+            test_scenario::return_shared(policy);
+        };
+        scenario.end();
+    }
+
+    /// REGRESSION TRSLSCA-1: a proof issued before the owner pauses the policy
+    /// cannot be settled through the checked path.
+    #[test]
+    #[expected_failure(abort_code = 5, location = agent_firewall::spending_policy)]
+    fun checked_consume_blocked_after_owner_pause() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        let _agent_id = setup_bound(&mut scenario, 100, 1000);
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            let identity: AgentIdentity = scenario.take_shared();
+            let clock = clock::create_for_testing(scenario.ctx());
+            let proof = spending_policy::generate_approval_proof<SUI>(
+                &mut policy, &identity, 40, RECIPIENT, 60_000, &clock, scenario.ctx(),
+            );
+            spending_policy::transfer_approval_proof(proof, ADMIN);
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(identity);
+            test_scenario::return_shared(policy);
+        };
+        scenario.next_tx(ADMIN);
+        {
+            let mut policy = take_policy(&scenario);
+            // ADMIN created the policy, so it is the recorded owner.
+            spending_policy::pause_policy_as_owner<SUI>(&mut policy, scenario.ctx());
+            test_scenario::return_shared(policy);
+        };
+        scenario.next_tx(ADMIN);
+        {
+            let proof: ApprovalProof = scenario.take_from_sender();
+            let policy: SpendingPolicy<SUI> = scenario.take_shared();
+            let identity: AgentIdentity = scenario.take_shared();
+            let clock = clock::create_for_testing(scenario.ctx());
+            spending_policy::consume_approval_proof_checked<SUI>(
+                &policy, &identity, proof, &clock,
+            );
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(identity);
+            test_scenario::return_shared(policy);
+        };
+        scenario.end();
+    }
+
+    /// REGRESSION TRSLSCA-1: a proof minted under policy A cannot be settled
+    /// against a different live policy B, even when both are bound to the same
+    /// identity. Policy B is shared last, so `take_shared` selects it.
+    #[test]
+    #[expected_failure(abort_code = 11, location = agent_firewall::spending_policy)]
+    fun checked_consume_rejects_proof_from_other_policy() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        let _agent_id = setup_bound(&mut scenario, 100, 1000);
+        scenario.next_tx(AGENT);
+        {
+            let mut policy_a = take_policy(&scenario);
+            let identity: AgentIdentity = scenario.take_shared();
+            let clock = clock::create_for_testing(scenario.ctx());
+            let proof = spending_policy::generate_approval_proof<SUI>(
+                &mut policy_a, &identity, 40, RECIPIENT, 60_000, &clock, scenario.ctx(),
+            );
+            spending_policy::transfer_approval_proof(proof, ADMIN);
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(identity);
+            test_scenario::return_shared(policy_a);
+        };
+        // Policy B is shared after A, so it is the most recent policy.
+        scenario.next_tx(ADMIN);
+        {
+            let admin: AdminCap = scenario.take_from_sender();
+            let clock = clock::create_for_testing(scenario.ctx());
+            spending_policy::share_policy_for_testing<SUI>(
+                &admin, AGENT, 100, 1000, false, &clock, scenario.ctx(),
+            );
+            clock::destroy_for_testing(clock);
+            scenario.return_to_sender(admin);
+        };
+        scenario.next_tx(ADMIN);
+        {
+            let admin: AdminCap = scenario.take_from_sender();
+            let mut policy_b: SpendingPolicy<SUI> = scenario.take_shared();
+            let identity: AgentIdentity = scenario.take_shared();
+            spending_policy::bind_identity<SUI>(
+                &admin, &mut policy_b, &identity, scenario.ctx(),
+            );
+            test_scenario::return_shared(identity);
+            test_scenario::return_shared(policy_b);
+            scenario.return_to_sender(admin);
+        };
+        scenario.next_tx(ADMIN);
+        {
+            let proof: ApprovalProof = scenario.take_from_sender();
+            let policy_b: SpendingPolicy<SUI> = scenario.take_shared();
+            let identity: AgentIdentity = scenario.take_shared();
+            let clock = clock::create_for_testing(scenario.ctx());
+            spending_policy::consume_approval_proof_checked<SUI>(
+                &policy_b, &identity, proof, &clock,
+            );
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(identity);
+            test_scenario::return_shared(policy_b);
+        };
+        scenario.end();
+    }
+
     // ===== Regression: TRSLSCA-9 bind_identity =====
 
     /// REGRESSION TRSLSCA-9: a policy owner cannot bind an identity that another

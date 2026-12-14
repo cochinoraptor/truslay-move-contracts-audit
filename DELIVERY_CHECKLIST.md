@@ -162,8 +162,8 @@ platform lives in separate repositories.
    decided before publishing (`SPECIFICATION.md` §10).
 5. **Legacy gate ignores the identity.** `check_and_update` does not consult `identity.revoked`; the
    firewall should move to `check_and_update_with_identity` (INT-001a).
-6. **`record_action` is permissionless.** Reputation is self-reported; documented limitation, `AdminCap`
-   parameter planned for Q1 2027 (INT-016).
+6. **`record_action` accepts only the identity owner or its agent.** Reputation remains self-reported
+   (INT-016, closed by TRSLSCA-5).
 7. **A proof is not a Circle-verified signature.** Only the same-PTB atomic gate restricts payment
    (INT-017).
 8. **Window semantics.** The daily window restarts on first use after expiry, so two full budgets can

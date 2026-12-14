@@ -77,7 +77,7 @@ Reference run: `sui 1.85.2-e36218779b8c`, **35 tests passed, 0 failed**, build e
 | Limitation | Status | Where documented |
 |---|---|---|
 | `check_and_update` does not consult the identity, so revoking the identity does not stop the non-identity path | **By design of the frozen client signature**; use `check_and_update_with_identity` | `SPECIFICATION.md` §14.5 |
-| `record_action` is permissionless: any caller can inflate reputation of an active identity | **Known, scheduled Q1 2027** (`AdminCap` parameter) | `SPECIFICATION.md` §14.2 |
+| `record_action` requires the identity owner or its agent, so no third party can inflate reputation; the score stays self-reported | **Closed by the sender check** | `SPECIFICATION.md` §14.2 |
 | `ApprovalProof` is an internal capability, not a Circle-verified signature; only the same-PTB gate is an on-chain restriction | **Known** | `SPECIFICATION.md` §8, §14.1 |
 | Window restarts at `now` on first use after expiry (two full budgets minutes apart) | **Known** | `SPECIFICATION.md` §14.4 |
 | `window_start_ms + DAY_MS` and `now + validity_ms` unchecked (unreachable overflow) | **Known, unreachable** | `SPECIFICATION.md` §14.4 |
@@ -92,7 +92,7 @@ Reference run: `sui 1.85.2-e36218779b8c`, **35 tests passed, 0 failed**, build e
 | **Signature replay** | **N/A** | The package verifies no signature, nonce or digest of its own; transaction authenticity is Sui's ed25519 scheme with built-in replay protection. `ApprovalProof` is consumed by value, not by signature. |
 | **Integer overflow / underflow** | **Covered** | All arithmetic is `u64` and subtraction-based (`max_daily - window_spent`, saturating `penalize`). The two unchecked additions are unreachable (`SPECIFICATION.md` §14.4). |
 | **Access control bypass** | **Covered by tests** | Cases 2, 10, 20, 21, 25, 26, 36, 43–46. The asymmetry is explicit: identity and policy configuration require a capability, spending requires `ctx.sender() == policy.agent`, and `record_action` requires nothing (§4). |
-| **Denial of service by unbounded work** | **Covered by construction** | Allowlist capped at 128; metadata capped at 512 bytes. `record_action`'s `kind` string is unbounded but caller-paid and permissionless. |
+| **Denial of service by unbounded work** | **Covered by construction** | Allowlist capped at 128; metadata capped at 512 bytes. `record_action`'s `kind` string is unbounded but caller-paid and limited to the identity owner or agent. |
 | **Shared-object contention** | **Not testable in a unit test** | Requires a network with concurrent transactions (`SPECIFICATION.md` §7, item 6). |
 | **Precision / decimals** | **N/A in scope** | Amounts are integers in micro-units; the modules perform no scaling and do not know the coin type (`BUSINESS_LOGIC.md` §6.3). |
 

@@ -95,8 +95,7 @@ Stated in full in `SPECIFICATION.md` §14. The two that matter most to an integr
 
 1. `ApprovalProof` is an internal capability, **not** a Circle-verified signature. Sui has no
    ERC-20 allowance; only the same-PTB atomic gate makes a payment impossible without authorization.
-2. `record_action` is permissionless, so reputation is self-reported. Documented limitation, planned
-   to be closed in Q1 2027 by adding an `AdminCap` parameter.
+2. `record_action` accepts only the identity's owner or its agent, but reputation is still self-reported.
 
 Also: the legacy `check_and_update` does not consult the identity kill switch (use
 `check_and_update_with_identity`), the daily window restarts on first use after expiry, and an unused

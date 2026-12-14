@@ -638,6 +638,11 @@ module agent_firewall::spending_policy {
         assert!(!policy.revoked, EPolicyRevoked);
         assert!(!policy.paused, EPolicyPaused);
         assert_identity_binding(policy, identity);
+        // TRSLSCA-1: the proof must belong to this exact policy and to its bound
+        // identity. Without these checks a proof minted under policy A could be
+        // settled against a different live policy B that the same agent uses.
+        assert!(proof.policy_id == object::id(policy), EIdentityMismatch);
+        assert!(proof.agent_id == policy.agent_identity_id, EIdentityMismatch);
         consume_approval_proof(proof, clock);
     }
 
