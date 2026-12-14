@@ -83,7 +83,7 @@ module agent_firewall::spending_policy {
     /// Policy has no bound identity, so no proof may be issued.
     const EIdentityNotBound: u64 = 13;
     /// `validity_ms` is zero or above `MAX_PROOF_VALIDITY_MS`.
-    const EInvalidValidity: u64 = 14;
+    const EValidityTooLong: u64 = 14;
     /// Policy is bound to an identity, so the identity-aware gate is required.
     const EIdentityRequired: u64 = 15;
     /// `total_spent` would overflow u64.
@@ -541,7 +541,7 @@ module agent_firewall::spending_policy {
         // TRSLSCA-1: the caller may not pick an unbounded lifetime.
         assert!(
             validity_ms > 0 && validity_ms <= MAX_PROOF_VALIDITY_MS,
-            EInvalidValidity,
+            EValidityTooLong,
         );
         // KILL SWITCH: assert_active aborts with EAgentRevoked (2) in agent_identity.
         assert_identity_binding(policy, identity);
@@ -575,7 +575,20 @@ module agent_firewall::spending_policy {
 
     /// Burns a proof at settlement. Single use is enforced by the type system:
     /// the object is destroyed, so the same proof can never be presented twice.
-    public fun consume_approval_proof(proof: ApprovalProof, clock: &Clock) {
+    ///
+    /// TRSLSCA-1: settlement re-reads the live policy and identity. A proof minted
+    /// before a kill switch tripped cannot be settled after it.
+    public fun consume_approval_proof<T>(
+        policy: &SpendingPolicy<T>,
+        identity: &AgentIdentity,
+        proof: ApprovalProof,
+        clock: &Clock,
+    ) {
+        assert!(proof.policy_id == object::id(policy), EIdentityMismatch);
+        assert!(!policy.revoked, EPolicyRevoked);
+        assert!(!policy.paused, EPolicyPaused);
+        assert!(proof.agent_id == agent_identity::agent_id(identity), EIdentityMismatch);
+        agent_identity::assert_active(identity);
         assert!(clock.timestamp_ms() <= proof.expires_at_ms, EProofExpired);
         event::emit(ApprovalProofConsumed {
             policy_id: proof.policy_id,
@@ -624,26 +637,6 @@ module agent_firewall::spending_policy {
     /// instead of being stuck in the transaction that created it.
     public fun transfer_approval_proof(proof: ApprovalProof, to: address) {
         transfer::transfer(proof, to);
-    }
-
-    /// Settlement with the kill switch enforced at hand-off: the policy must
-    /// still be live and the bound identity active. Use this when the prover and
-    /// the settler are different parties (TRSLSCA-1).
-    public fun consume_approval_proof_checked<T>(
-        policy: &SpendingPolicy<T>,
-        identity: &AgentIdentity,
-        proof: ApprovalProof,
-        clock: &Clock,
-    ) {
-        assert!(!policy.revoked, EPolicyRevoked);
-        assert!(!policy.paused, EPolicyPaused);
-        assert_identity_binding(policy, identity);
-        // TRSLSCA-1: the proof must belong to this exact policy and to its bound
-        // identity. Without these checks a proof minted under policy A could be
-        // settled against a different live policy B that the same agent uses.
-        assert!(proof.policy_id == object::id(policy), EIdentityMismatch);
-        assert!(proof.agent_id == policy.agent_identity_id, EIdentityMismatch);
-        consume_approval_proof(proof, clock);
     }
 
     // ---------- Internal validation ----------
@@ -789,8 +782,20 @@ module agent_firewall::spending_policy {
     public fun proof_agent_id(proof: &ApprovalProof): u64 { proof.agent_id }
     public fun proof_policy_id(proof: &ApprovalProof): ID { proof.policy_id }
     public fun proof_expires_at_ms(proof: &ApprovalProof): u64 { proof.expires_at_ms }
-    public fun proof_is_valid(proof: &ApprovalProof, clock: &Clock): bool {
-        clock.timestamp_ms() <= proof.expires_at_ms
+    /// TRSLSCA-1: validity includes the live policy and identity state, not only
+    /// the expiry time. This view returns `false` where settlement aborts.
+    public fun proof_is_valid<T>(
+        policy: &SpendingPolicy<T>,
+        identity: &AgentIdentity,
+        proof: &ApprovalProof,
+        clock: &Clock,
+    ): bool {
+        proof.policy_id == object::id(policy)
+            && !policy.revoked
+            && !policy.paused
+            && proof.agent_id == agent_identity::agent_id(identity)
+            && agent_identity::is_agent_active(identity)
+            && clock.timestamp_ms() <= proof.expires_at_ms
     }
 
     // ---------- Test support ----------
