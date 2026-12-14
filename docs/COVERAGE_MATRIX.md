@@ -4,8 +4,10 @@ Every security-relevant edge case in the two audited modules, the test that exer
 justification for why it cannot be exercised by a Move unit test. Test names are the exact functions
 in `tests/`; results are in [`TEST_REPORT.md`](TEST_REPORT.md).
 
-Code state: remediated `agent_firewall` package on branch `remediation/hackenproof-2026`, at the
-branch tip. Reference run: `sui 1.85.2-e36218779b8c`, **59 tests passed, 0 failed**, build exit 0.
+Code state: remediated `agent_firewall` package on branch `pre-mainnet/hackenproof-notes`, built from
+tag `v1.0.0-audited` (`b51150c`). **This branch is post-audit hardening and is not part of the audited
+tag**: it adds the HackenProof pre-mainnet note 2 allowlist re-check at consume. Reference run:
+`sui 1.85.2-e36218779b8c`, **60 tests passed, 0 failed**, build exit 0.
 
 ## 1. Spending policy — limits and the atomic gate
 
@@ -59,7 +61,7 @@ The window is rolling, not fixed. `roll_window` stores each spend with its times
 | 30 | A proof that outlives its PTB | Impossible: `ApprovalProof` has `key` without `store`, so it cannot be transferred or held | Type-level, not runtime | — (TRSLSCA-2) |
 | 31 | `validity_ms = 0` or above the 5-minute cap | Abort `EValidityTooLong` (14) at generation; no budget is debited | Tested | `proof_validity_zero_aborts`, `proof_validity_above_cap_aborts`, `poc_uncapped_validity_aborts` |
 | 32 | Unused proof: budget refund | Impossible: the PTB must consume the proof or fail with `UnusedValueWithoutDrop`, and an abort reverts the debit | Type-level, not runtime | — |
-| 33 | Proof consumed in the same PTB that minted it | Allowed: possession is the authorization; `consume_approval_proof` re-checks the policy and identity | Tested | `checked_consume_happy_path`, `generate_proof_happy_path` |
+| 33 | Proof consumed in the same PTB that minted it | Allowed: possession is the authorization; `consume_approval_proof` re-checks the policy, the identity and (when `whitelist_required` is set) the allowlist | Tested | `checked_consume_happy_path`, `generate_proof_happy_path`, `consume_rejects_recipient_removed_after_issue` |
 
 ### 2.1 Settlement re-checks (TRSLSCA-1)
 
@@ -104,7 +106,7 @@ The window is rolling, not fixed. `roll_window` stores each spend with its times
 | `check_and_update` takes no identity; it fails closed (`EIdentityRequired`, 15) once a policy is bound, so an unbound policy is the only one that can use it | **Fail-closed guard on bound policies**; unbound policies are an integration choice | `SPECIFICATION.md` §14.5 |
 | `record_action` requires the identity owner or its agent, so no third party can inflate reputation; the score stays self-reported | **Closed by the sender check** | `SPECIFICATION.md` §14.2 |
 | `ApprovalProof` is an internal capability, not a Circle-verified signature; only the same-PTB gate is an on-chain restriction | **Known** | `SPECIFICATION.md` §8, §14.1 |
-| `consume_approval_proof` re-checks the policy and identity, but not the allowlist or the budget; the settler must compare `proof_amount` and `proof_recipient` | **Known; integration requirement** | `SPECIFICATION.md` §2.9, §8, §14.1 |
+| `consume_approval_proof` re-checks the policy, the identity and (when `whitelist_required` is set) the allowlist, but not the budget; the settler must compare `proof_amount` and `proof_recipient` | **Known; integration requirement** | `SPECIFICATION.md` §2.9, §8, §14.1 |
 | `window_start_ms + DAY_MS` and `now + validity_ms` unchecked (unreachable overflow) | **Known, unreachable** | `SPECIFICATION.md` §14.4 |
 | `ENotAdmin` constant unused | Removed (TRSLSCA-6); warning `WC09011` is gone | `REMEDIATION_SUMMARY.md` |
 | Events not asserted by any test | `sui::test_scenario` exposes no event store | §7 below |
@@ -144,14 +146,14 @@ The window is rolling, not fixed. `roll_window` stores each spend with its times
 
 ## 8. Summary
 
-- **59 tests run**, all passing: 42 in the policy suite, 16 in the identity suite, 1 in the mock
+- **60 tests run**, all passing: 43 in the policy suite, 16 in the identity suite, 1 in the mock
   currency suite.
 - **The remediation paths are covered**: the in-PTB settlement re-checks, the two path-freeze PoCs
   and the 5-minute cap (TRSLSCA-1), the atomic receipt (TRSLSCA-2), proof
   hand-off (TRSLSCA-2), the admin-pause latch (TRSLSCA-3), the fail-closed legacy gate (TRSLSCA-4),
   the sender check on `record_action` (TRSLSCA-5), the `u128` lifetime total (TRSLSCA-7), the rolling window
-  and its boundary bypass (TRSLSCA-8), binding checks (TRSLSCA-9) and the frozen mock handles
-  (TRSLSCA-10).
+  and its boundary bypass (TRSLSCA-8), binding checks (TRSLSCA-9), the frozen mock handles
+  (TRSLSCA-10) and the allowlist re-check at consume (pre-mainnet note 2).
 - **Open gaps**: G1–G4, G7, G8 and G10, plus W-1. G5, G6 and G9 are closed. None is a security hole in the shipped
   code path, but each is an untested branch a reviewer should read line by line.
 - **Two classes are excluded by construction** (reentrancy, signature replay) and two by the absence
@@ -171,3 +173,12 @@ The window is rolling, not fixed. `roll_window` stores each spend with its times
 | TRSLSCA-8 | Rolling 24 h ledger | `window_boundary_does_not_double_budget`, `window_prorated_carry_bypass_aborts`, `window_reopens_after_two_days` |
 | TRSLSCA-9 | Binding owner check, one-way binding, revoked identity refused | `bind_identity_rejects_foreign_owner`, `bind_identity_rejects_second_identity`, `bind_identity_rejects_revoked_identity` |
 | TRSLSCA-10 | Mock handles frozen (locked); burn not available in this framework revision | `init_freezes_metadata_and_treasury` |
+
+## 10. Pre-mainnet hardening notes (not HackenProof findings)
+
+These changes are on branch `pre-mainnet/hackenproof-notes`, built from tag `v1.0.0-audited`, and are
+**not** part of the audited state.
+
+| Note | Change | Tests |
+|---|---|---|
+| Note 2 | `consume_approval_proof` re-reads the allowlist when `whitelist_required` is set; `ERecipientNotAllowed` (4). `proof_is_valid` returns `false` in the same case | `consume_rejects_recipient_removed_after_issue` |

@@ -2,11 +2,11 @@
 
 **Package:** `agent_firewall`
 **Language:** Sui Move (Move 2024, `edition = "2024.beta"`)
-**Modules:** `sources/agent_identity.move` (354 lines) and `sources/spending_policy.move` (796 lines)
+**Modules:** `sources/agent_identity.move` (354 lines) and `sources/spending_policy.move` (806 lines)
 **Contract reference:** HackenProof Contract No. 23112026/01
 **Client:** Luis Guillermo Sanchez Jaramillo (Truslay, Colombia)
 **Auditor:** hProof OÜ (Estonia), rep. Dmytro Matviiv
-**Verified state:** branch `remediation/hackenproof-2026`, HEAD at the branch tip (`agent_firewall`, TRSLSCA-1 settlement re-checks, the TRSLSCA-2 atomic receipt, the TRSLSCA-6 dead-code removal and the TRSLSCA-7 `u128` lifetime total), build exit 0 and 59/59 tests passing with `sui 1.85.2-e36218779b8c`. The frozen state that was audited is `main` at `3088b55`. This document supersedes revision 3.3, which described the previous `truslay_contracts` source (`evaluate_transfer`, owned objects, 23 tests).
+**Verified state:** branch `pre-mainnet/hackenproof-notes`, built from tag `v1.0.0-audited` (`b51150c`). **This branch is post-audit hardening and is not part of the audited tag**: it adds the HackenProof pre-mainnet note 2 allowlist re-check at consume. Build exit 0 and 60/60 tests passing with `sui 1.85.2-e36218779b8c`. The frozen state that was audited is `main` at `3088b55`. This document supersedes revision 3.3, which described the previous `truslay_contracts` source (`evaluate_transfer`, owned objects, 23 tests).
 
 ---
 
@@ -429,17 +429,18 @@ public fun consume_approval_proof<T>(
 )
 ```
 
-TRSLSCA-1: settlement re-reads the live state before it burns the proof. It aborts unless all five hold:
+TRSLSCA-1: settlement re-reads the live state before it burns the proof. It aborts unless all six hold:
 
 1. `proof.policy_id == object::id(policy)` (`EIdentityMismatch`);
 2. `!policy.revoked` (`EPolicyRevoked`);
 3. `!policy.paused` (`EPolicyPaused`);
 4. `proof.agent_id == identity.agent_id` (`EIdentityMismatch`);
-5. the identity is active (`assert_active`, `EAgentRevoked`).
+5. the identity is active (`assert_active`, `EAgentRevoked`);
+6. if `policy.whitelist_required` is set, `proof.recipient` is still on the allowlist (`ERecipientNotAllowed`) — HackenProof pre-mainnet note 2.
 
 It then asserts `clock.timestamp_ms() <= proof.expires_at_ms` (`EProofExpired`), emits `ApprovalProofConsumed { policy_id, proof_id, amount, recipient }`, destructures and `object::delete`s the `UID`. Single use is enforced by the type system: the object is destroyed, so the same proof cannot be presented twice.
 
-The proof is an atomic, in-PTB receipt (TRSLSCA-2). It has `key` without `store` or `drop`, so it can only be consumed in the PTB that minted it. `expire_approval_proof` was removed: a proof can never outlive its PTB, so there is no expiry path. The checks do **not** include the allowlist or the budget: those ran at issuance, and the consumer must still compare `proof_amount` and `proof_recipient` with the payment (§8).
+The proof is an atomic, in-PTB receipt (TRSLSCA-2). It has `key` without `store` or `drop`, so it can only be consumed in the PTB that minted it. `expire_approval_proof` was removed: a proof can never outlive its PTB, so there is no expiry path. The checks do **not** include the budget: it ran at issuance. Since note 2 they **do** re-read the allowlist when `whitelist_required` is set, so a recipient removed during the remaining TTL cannot settle. The consumer must still compare `proof_amount` and `proof_recipient` with the payment (§8).
 
 ### 2.10 Internal helpers
 
@@ -516,7 +517,7 @@ This is a **compile-time package dependency**, not a value comparison: a policy 
 
 ## 4. State Invariants
 
-Properties of every reachable state, established by reading the code and exercised by the 59 unit tests (§15).
+Properties of every reachable state, established by reading the code and exercised by the 60 unit tests (§15).
 
 ### 4.1 Invariants that hold
 
@@ -532,7 +533,7 @@ Properties of every reachable state, established by reading the code and exercis
 | **INV-8** | A revoked policy can never spend again. | `revoke` zeroes both limits **and** latches `revoked`; every spend and configuration path asserts `!revoked`. |
 | **INV-9** | A `SpendingPolicy` / `AgentIdentity` can be neither copied nor destroyed, so one creation yields exactly one budget and one identity. | `key` only, no `copy`/`drop`, no destructor outside the module. |
 | **INV-10** | Every identity-aware approval is preceded by `agent_identity::assert_active`. | `assert_identity_binding` is called by `check_and_update_with_identity` and `generate_approval_proof`, and `assert_active` is its last step. |
-| **INV-11** | An `ApprovalProof` authorizes exactly one `(policy, recipient, amount)` pair and can be consumed at most once. | Fields are immutable, `key` without `drop`, and `consume`/`expire` delete the `UID`. `consume_approval_proof` compares the proof's `policy_id` and `agent_id` with the supplied policy and identity before it burns the proof. |
+| **INV-11** | An `ApprovalProof` authorizes exactly one `(policy, recipient, amount)` pair and can be consumed at most once. | Fields are immutable, `key` without `drop`, and `consume_approval_proof` deletes the `UID`. `consume_approval_proof` compares the proof's `policy_id` and `agent_id` with the supplied policy and identity before it burns the proof. |
 | **INV-12** | A failed check leaves the policy untouched (no partial debit, no window roll). | Sui reverts the whole transaction on abort, including the roll and the increments. |
 
 ### 4.2 Boundaries that are **not** invariants
@@ -734,7 +735,7 @@ agent_firewall = "0x0"
 | Framework (resolved) | `25e8dad32548bef9386a084f45e5ef233817d81b` (`Move.lock`) |
 | Package address | `0x0` (unpublished) |
 | Build | `sui move build` → exit 0, 20 linter warnings, no errors |
-| Tests | `sui move test` → `Test result: OK. Total tests: 59; passed: 59; failed: 0`, exit 0 |
+| Tests | `sui move test` → `Test result: OK. Total tests: 60; passed: 60; failed: 0`, exit 0 |
 
 Warnings are style-only (with one informational note) and none was fixed (the code is frozen): `WC02021` duplicate alias ×12, `WC09001` unused alias ×4, `WC09002` unused parameter (`bind_identity`'s `ctx`) ×1, `WC04037` deprecated `coin::create_currency` in `mock_usdc` ×1. In total 18 warnings, none fixed for the frozen code that was audited; the TRSLSCA-6 deletion removed `WC09011`, so the current build prints 18.
 
@@ -820,7 +821,7 @@ Stated plainly, because the audit must not assume a guarantee the code does not 
 
 ### 14.1 An `ApprovalProof` is an in-PTB receipt, not a Circle-verified signature
 
-The proof is an atomic, in-PTB receipt (TRSLSCA-2): it cannot leave the transaction that minted it, and a later transaction cannot use it. Sui has no ERC-20 allowance and Circle's `usdc::USDC` exposes no `approve`, so nothing at the Circle level consumes or verifies the proof. Any integration that treats a proof as permission to skip the atomic gate removes the only on-chain enforcement in the package (§8.2).
+The proof is an atomic, in-PTB receipt (TRSLSCA-2): it cannot leave the transaction that minted it, and a later transaction cannot use it. Sui has no ERC-20 allowance and Circle's `usdc::USDC` exposes no `approve`, so nothing at the Circle level consumes or verifies the proof. Any integration that treats a proof as permission to skip the atomic gate removes the only on-chain enforcement in the package (§8.2). Note 2 adds the allowlist re-check at consume (when `whitelist_required` is set), so a recipient removed during the remaining TTL cannot settle. The budget is still not re-checked, because it was charged at issuance.
 
 ### 14.2 `record_action` is self-reported, not independently verified
 
@@ -871,18 +872,18 @@ The global `AdminCap` is a centralized control point. In production, this capabi
 
 | File | Tests | Covers |
 |---|---|---|
-| `tests/spending_policy_tests.move` | 42 | happy path, sender gate, per-tx and daily limits, zero amount, allowlist (enforcement, empty list, add + dedupe), 24 h boundary, revoke (blocking, irreversibility), pause/unpause (admin and owner), stranger rejected, `set_limits` validation, proof happy path, proof requires binding, proof blocked after identity revocation, expired proof, paused policy issues no proof, identity-aware check after revocation, TRSLSCA-1 validity cap, settlement re-checks (happy path, owner pause, identity revoke, proof from another policy) and the two path-freeze PoCs (uncapped validity, revoked identity), TRSLSCA-2 in-PTB receipt (mint and consume in one PTB), TRSLSCA-3 admin-pause latch, TRSLSCA-4 bound-policy refusal (including the PDF bind → revoke → plain-gate path), TRSLSCA-7 `u128` lifetime total (seeded above `u64::MAX`, and 2^63 x 3 windows), TRSLSCA-8 rolling-window cases, TRSLSCA-9 binding checks (owner mismatch, second identity, revoked identity at binding time) |
+| `tests/spending_policy_tests.move` | 43 | happy path, sender gate, per-tx and daily limits, zero amount, allowlist (enforcement, empty list, add + dedupe), 24 h boundary, revoke (blocking, irreversibility), pause/unpause (admin and owner), stranger rejected, `set_limits` validation, proof happy path, proof requires binding, proof blocked after identity revocation, expired proof, paused policy issues no proof, identity-aware check after revocation, TRSLSCA-1 validity cap, settlement re-checks (happy path, owner pause, identity revoke, proof from another policy) and the two path-freeze PoCs (uncapped validity, revoked identity), TRSLSCA-2 in-PTB receipt (mint and consume in one PTB), TRSLSCA-3 admin-pause latch, TRSLSCA-4 bound-policy refusal (including the PDF bind → revoke → plain-gate path), TRSLSCA-7 `u128` lifetime total (seeded above `u64::MAX`, and 2^63 x 3 windows), TRSLSCA-8 rolling-window cases, TRSLSCA-9 binding checks (owner mismatch, second identity, revoked identity at binding time), and note 2 (a recipient removed after issuance cannot settle) |
 | `tests/agent_identity_tests.move` | 16 | sequential ids, owner/agent/metadata recorded, zero agent address, empty metadata, metadata rotation, reputation accrual, `record_action` by owner, by agent and by a stranger, governor penalty via cap, penalty floor at zero, revoke idempotence, `assert_active` after revoke, `record_action` after revoke, `update_metadata` after revoke, owner-path revocation rejects a stranger |
 | `tests/mock_usdc_tests.move` | 1 | TRSLSCA-10: `init` freezes `CoinMetadata` and `TreasuryCap` (the cap is locked, not burned); supply starts at zero. `mock_usdc` is a test-only module; do not use it in production |
-| **Total** | **59** | public API only; no module internals are poked |
+| **Total** | **60** | public API only; no module internals are poked |
 
 ### 15.3 Gaps
 
 - Events are not asserted (no event store in `sui::test_scenario`).
-- No fuzzing, property-based testing or gas metering; §4 is argued by inspection plus the 59 tests.
+- No fuzzing, property-based testing or gas metering; §4 is argued by inspection plus the 60 tests.
 - Nothing is exercised against a published package (`0x0`) or real Circle USDC; the currency is the `MOCK_USDC` fixture.
 - The `ApprovalProof` settlement flow is tested up to consumption; no test moves real funds.
 
 ---
 
-*Document version 4.7 — aligned with the remediated `remediation/hackenproof-2026` branch at its tip (package rename, `check_and_update` and `check_and_update_with_identity` in place of `evaluate_transfer`, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle settlement model, rolling 24 h ledger, 59 tests verified with `sui 1.85.2-e36218779b8c`). Supersedes rev. 3.3, which described `truslay_contracts` at commit `2309caf`. Prepared for HackenProof Contract No. 23112026/01.*
+*Document version 4.8 — describes branch `pre-mainnet/hackenproof-notes` (post-audit hardening, not part of tag `v1.0.0-audited`), aligned with the remediated `remediation/hackenproof-2026` branch at its tip (package rename, `check_and_update` and `check_and_update_with_identity` in place of `evaluate_transfer`, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle settlement model, rolling 24 h ledger, the note 2 allowlist re-check at consume, 60 tests verified with `sui 1.85.2-e36218779b8c`). Supersedes rev. 3.3, which described `truslay_contracts` at commit `2309caf`. Prepared for HackenProof Contract No. 23112026/01.*

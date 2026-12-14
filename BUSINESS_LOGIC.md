@@ -151,7 +151,7 @@ A freelancer leaves the team: the studio **removes** that address from the list,
 
 From the company's point of view, the console shows which agents exist, which are active, what each policy allows, how much has been spent in the current window, and every payee. The console reads this from the public chain record; it cannot change it.
 
-**Stated plainly:** the contract authorizes and counts; it does not move USDC. On the atomic path the guarantee is same-transaction atomicity. On the proof path the guarantee is that a proof exists only if the controls passed and can be consumed only once. The PTB must pass the policy and identity to `consume_approval_proof`, which refuses a proof from another policy or a revoked identity, and must still check the proof's amount and recipient before moving funds.
+**Stated plainly:** the contract authorizes and counts; it does not move USDC. On the atomic path the guarantee is same-transaction atomicity. On the proof path the guarantee is that a proof exists only if the controls passed and can be consumed only once. The PTB must pass the policy and identity to `consume_approval_proof`, which refuses a proof from another policy or a revoked identity, refuses a recipient that is no longer on the allowlist, and must still check the proof's amount and recipient before moving funds.
 
 ---
 
@@ -227,4 +227,4 @@ None of this is hidden in the code: every gap above is the absence of a feature 
 
 ---
 
-*Document version 2.6 — aligned with the remediated `remediation/hackenproof-2026` branch at its tip: two authorization paths, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle USDC settlement, rolling 24 h budget, 59 tests verified with `sui 1.85.2`. Supersedes rev. 1.2, which described `truslay_contracts` and `evaluate_transfer`. Prepared for HackenProof Contract No. 23112026/01.*
+*Document version 2.7 — describes branch `pre-mainnet/hackenproof-notes` (post-audit hardening, not part of tag `v1.0.0-audited`), aligned with the remediated `remediation/hackenproof-2026` branch at its tip: two authorization paths, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle USDC settlement, rolling 24 h budget, the note 2 allowlist re-check at consume, 60 tests verified with `sui 1.85.2`. Supersedes rev. 1.2, which described `truslay_contracts` and `evaluate_transfer`. Prepared for HackenProof Contract No. 23112026/01.*

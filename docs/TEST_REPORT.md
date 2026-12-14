@@ -9,18 +9,18 @@ HackenProof Contract No. 23112026/01.
 | Host | Windows x86-64 (Git Bash) |
 | Sui CLI | `sui 1.85.2-e36218779b8c` (official `mainnet-v1.85.2` release binary) |
 | Package | `agent_firewall` (Move 2024, `edition = "2024.beta"`) |
-| Code state | branch `remediation/hackenproof-2026`, at the branch tip (all ten TRSLSCA remediation changes, 59 tests). The audited baseline is `main` at `3088b55` |
+| Code state | branch `pre-mainnet/hackenproof-notes`, built from tag `v1.0.0-audited` (`b51150c`), plus the HackenProof pre-mainnet note 2 allowlist re-check at consume (60 tests). **Not part of the audited tag.** The audited baseline is `main` at `3088b55` |
 | Framework dependency | `rev = "framework/testnet"`, resolved to `25e8dad32548bef9386a084f45e5ef233817d81b` in `Move.lock` (environment `testnet`) |
-| Result | build: success, **exit 0** · tests: **59 passed, 0 failed**, exit 0 |
+| Result | build: success, **exit 0** · tests: **60 passed, 0 failed**, exit 0 |
 
-**Status: all 59 tests passing — `sui move build` exit 0, `sui move test` exit 0, verified with Sui CLI
+**Status: all 60 tests passing — `sui move build` exit 0, `sui move test` exit 0, verified with Sui CLI
 1.85.2 (`sui 1.85.2-e36218779b8c`).**
 
-Source digests (unchanged by TRSLSCA-9 and TRSLSCA-10, which touched only tests and docs):
+Source digests (`spending_policy.move` changed for note 2; `agent_identity.move` and `mock_usdc.move` are unchanged by TRSLSCA-9 and TRSLSCA-10):
 
 ```
 89cb20ce9a580c8addd992ebcaa2dd14e3f13466cd9261236953aeb67c598db2 *sources/agent_identity.move   (354 lines)
-4846195e6886e80cf95bd6de7a9188a9ee5ecec61ffff7bd147c7053552c9892 *sources/spending_policy.move  (796 lines)
+7dd95af9b157f5f294c96345b33a4403d63e64092aaf0f032d7dcf36721fa245 *sources/spending_policy.move  (806 lines)
 7560c8904b581b74305d2d6d0417cdfdbe48cb50923d682cc06af6f7f245bf88 *sources/mock_usdc.move       (55 lines, test fixture, out of audit scope)
 ```
 
@@ -28,7 +28,8 @@ Source digests (unchanged by TRSLSCA-9 and TRSLSCA-10, which touched only tests 
 > 2026-11-30 run (Sui 1.84.2, `truslay_contracts`, 23 tests).
 > The code under review is the remediated `agent_firewall` package. `sources/agent_identity.move` changed
 > only for the TRSLSCA-6 deletion (unused `governor` field, `governor()` view, `ENotAdmin` constant);
-> `spending_policy.move` and `mock_usdc.move` are unchanged.
+> `spending_policy.move` now also carries the pre-mainnet note 2 allowlist re-check at consume, which
+> is **not** part of tag `v1.0.0-audited`; `mock_usdc.move` is unchanged.
 
 ---
 
@@ -80,6 +81,7 @@ Running Move unit tests
 [ PASS    ] agent_firewall::spending_policy_tests::checked_consume_blocked_after_owner_pause
 [ PASS    ] agent_firewall::spending_policy_tests::checked_consume_happy_path
 [ PASS    ] agent_firewall::spending_policy_tests::checked_consume_rejects_proof_from_other_policy
+[ PASS    ] agent_firewall::spending_policy_tests::consume_rejects_recipient_removed_after_issue
 [ PASS    ] agent_firewall::spending_policy_tests::daily_limit_enforced
 [ PASS    ] agent_firewall::spending_policy_tests::empty_allowlist_denies_every_recipient
 [ PASS    ] agent_firewall::spending_policy_tests::expired_proof_cannot_be_consumed
@@ -128,13 +130,13 @@ Running Move unit tests
 [ PASS    ] agent_firewall::agent_identity_tests::revoke_is_idempotent
 [ PASS    ] agent_firewall::agent_identity_tests::update_metadata_aborts_after_revoke
 [ PASS    ] agent_firewall::agent_identity_tests::update_metadata_rotates_uri
-Test result: OK. Total tests: 59; passed: 59; failed: 0
+Test result: OK. Total tests: 60; passed: 60; failed: 0
 ```
 
 Test execution order is not stable across runs: the Sui runner executes test functions in parallel.
 
-**Counts:** `tests/spending_policy_tests.move` 42, `tests/agent_identity_tests.move` 16,
-`tests/mock_usdc_tests.move` 1, total 59. There is no `tests/boundary_tests.move`: the boundary
+**Counts:** `tests/spending_policy_tests.move` 43, `tests/agent_identity_tests.move` 16,
+`tests/mock_usdc_tests.move` 1, total 60. There is no `tests/boundary_tests.move`: the boundary
 cases (empty allowlist, duplicate recipient, one-millisecond-before-window, idempotent revoke) are
 folded into `spending_policy_tests.move`.
 
@@ -166,7 +168,7 @@ and no source file was touched.
 - **Events are not asserted.** `sui::test_scenario` gives a Move test no access to the event store,
   so the event types are verified by inspection against `SPECIFICATION.md` §1.5 and §2.5.
 - **No fuzzing, property testing or gas metering.** The invariants in `SPECIFICATION.md` §4 are
-  argued by inspection and by these 59 tests. Contention on the shared objects (§7.6) and allowlist
+  argued by inspection and by these 60 tests. Contention on the shared objects (§7.6) and allowlist
   gas (§9) are not measured.
 - **No published package.** The address is `0x0`; nothing here exercises a live deployment, real
   Circle USDC, or a sponsored transaction. The currency is `mock_usdc::MOCK_USDC`.

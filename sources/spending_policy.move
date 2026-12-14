@@ -567,6 +567,7 @@ module agent_firewall::spending_policy {
     ///
     /// TRSLSCA-1: settlement re-reads the live policy and identity. A proof minted
     /// before a kill switch tripped cannot be settled after it.
+    /// NOTE 2: the allowlist is re-read too, so a removed recipient cannot settle.
     public fun consume_approval_proof<T>(
         policy: &SpendingPolicy<T>,
         identity: &AgentIdentity,
@@ -579,6 +580,14 @@ module agent_firewall::spending_policy {
         assert!(proof.agent_id == agent_identity::agent_id(identity), EIdentityMismatch);
         agent_identity::assert_active(identity);
         assert!(clock.timestamp_ms() <= proof.expires_at_ms, EProofExpired);
+        // NOTE 2: the allowlist is re-read at settlement. A recipient removed
+        // after issuance cannot settle inside the proof's remaining TTL.
+        if (policy.whitelist_required) {
+            assert!(
+                policy.allowed_recipients.contains(&proof.recipient),
+                ERecipientNotAllowed,
+            );
+        };
         event::emit(ApprovalProofConsumed {
             policy_id: proof.policy_id,
             proof_id: object::id(&proof),
@@ -752,6 +761,7 @@ module agent_firewall::spending_policy {
             && proof.agent_id == agent_identity::agent_id(identity)
             && agent_identity::is_agent_active(identity)
             && clock.timestamp_ms() <= proof.expires_at_ms
+            && (!policy.whitelist_required || policy.allowed_recipients.contains(&proof.recipient))
     }
 
     // ---------- Test support ----------

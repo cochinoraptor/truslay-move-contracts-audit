@@ -9,20 +9,22 @@ the HackenProof Preliminary Report; see [`REMEDIATION_SUMMARY.md`](REMEDIATION_S
 | Path | Lines | Role |
 |---|---|---|
 | `sources/agent_identity.move` | 354 | `AgentRegistry`, `AgentIdentity` (shared): registration, metadata, reputation, one-way revocation, `AdminCap` |
-| `sources/spending_policy.move` | 796 | `SpendingPolicy<T>` (shared) and `ApprovalProof`: per-tx / 24 h limits, allowlist, pause/revoke with admin-pause latch, atomic check, proof lifecycle |
+| `sources/spending_policy.move` | 806 | `SpendingPolicy<T>` (shared) and `ApprovalProof`: per-tx / 24 h limits, allowlist, pause/revoke with admin-pause latch, atomic check, proof lifecycle |
 | `sources/mock_usdc.move` | 55 | **Test fixture only** (`MOCK_USDC` one-time witness + `mint`). Out of audit scope. `mock_usdc` is a test-only module: `init` freezes `CoinMetadata` and `TreasuryCap` (the cap is locked, not burned), so no one can change the metadata or mint after deployment. Do not use this module in production. |
 
 Only the two modules above are in scope. Everything else — the manifest, the tests and the
 documentation — exists to support the review.
 
-**Code state:** the `agent_firewall` package on branch `remediation/hackenproof-2026`, at the branch
-tip after the TRSLSCA-1 remediation. The frozen state that was audited is `main` at
+**Code state:** the `agent_firewall` package on branch `pre-mainnet/hackenproof-notes`, built from
+tag `v1.0.0-audited` (`b51150c`). **This branch is post-audit hardening and is not part of the
+audited tag**: it adds the HackenProof pre-mainnet note 2 allowlist re-check at consume. The frozen
+state that was audited is `main` at
 `3088b55ac794ddb4ab9c0c930f54b16e7f2a8590`. SHA-256 digests:
 
 | File | SHA-256 |
 |---|---|
 | `sources/agent_identity.move` | `89cb20ce9a580c8addd992ebcaa2dd14e3f13466cd9261236953aeb67c598db2` |
-| `sources/spending_policy.move` | `4846195e6886e80cf95bd6de7a9188a9ee5ecec61ffff7bd147c7053552c9892` |
+| `sources/spending_policy.move` | `7dd95af9b157f5f294c96345b33a4403d63e64092aaf0f032d7dcf36721fa245` |
 | `sources/mock_usdc.move` | `7560c8904b581b74305d2d6d0417cdfdbe48cb50923d682cc06af6f7f245bf88` |
 
 ## What the contracts do
@@ -59,7 +61,7 @@ sui move build
 sui move test
 ```
 
-Expected result: build exit 0 (linter warnings only, no errors) and **59 unit tests passing,
+Expected result: build exit 0 (linter warnings only, no errors) and **60 unit tests passing,
 0 failed**. The verbatim output of the reference run is in
 [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md).
 
@@ -79,7 +81,7 @@ same dependency tree on any machine even though `Move.toml` names the `framework
 │   └── mock_usdc.move        # test fixture, out of scope
 ├── tests/
 │   ├── agent_identity_tests.move    # 16 tests
-│   ├── spending_policy_tests.move   # 42 tests (incl. remediation and boundary cases)
+│   ├── spending_policy_tests.move   # 43 tests (incl. remediation and boundary cases)
 │   └── mock_usdc_tests.move         # 1 test
 ├── docs/
 │   ├── TEST_REPORT.md        # verbatim build and test output
@@ -110,8 +112,9 @@ Stated in full in `SPECIFICATION.md` §14. The four that matter most to an integ
 
 1. `ApprovalProof` is an in-PTB receipt, **not** a Circle-verified signature. Sui has no ERC-20
    allowance; only the same-PTB atomic gate makes a payment impossible without authorization.
-2. `consume_approval_proof` re-checks the policy and identity, but not the allowlist or the budget.
-   The consumer must still compare `proof_amount` and `proof_recipient` with the payment.
+2. `consume_approval_proof` re-checks the policy, the identity and (when `whitelist_required` is set)
+   the allowlist, but not the budget. The consumer must still compare `proof_amount` and
+   `proof_recipient` with the payment.
 3. `record_action` accepts only the identity's owner or its agent, but reputation is still
    self-reported.
 4. The global `AdminCap` is a centralized control point. In production, this capability will be held

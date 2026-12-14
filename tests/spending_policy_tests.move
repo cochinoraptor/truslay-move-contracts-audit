@@ -6,7 +6,7 @@ module agent_firewall::spending_policy_tests {
     use sui::test_scenario::{Self, Scenario};
     use agent_firewall::agent_identity::{Self, AgentIdentity, AgentRegistry};
     use agent_firewall::spending_policy::{
-        Self, AdminCap, SpendingPolicy,
+        Self, AdminCap, ApprovalProof, SpendingPolicy,
     };
 
     const ADMIN: address = @0xC0FFEE;
@@ -1157,6 +1157,69 @@ module agent_firewall::spending_policy_tests {
             test_scenario::return_shared(identity);
             test_scenario::return_shared(policy_a);
             test_scenario::return_shared(policy_b);
+        };
+        scenario.end();
+    }
+
+    // ===== Regression: HackenProof pre-mainnet note 2 =====
+
+    /// NOTE 2: a recipient removed after the proof is minted cannot settle.
+    ///
+    /// The proof has `key` without `store`, so it cannot leave the PTB that mints
+    /// it (TRSLSCA-2). The mint and the consume must be in one transaction. The
+    /// `AdminCap` is given to the agent so the same sender can mint, remove the
+    /// recipient and then try to settle.
+    #[test]
+    #[expected_failure(abort_code = 4, location = agent_firewall::spending_policy)]
+    fun consume_rejects_recipient_removed_after_issue() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        // Whitelist policy, shared identity, binding and one allowed recipient.
+        setup(&mut scenario, 100, 1000, true);
+        agent_identity::share_registry_for_testing(scenario.ctx());
+        scenario.next_tx(ADMIN);
+        let mut registry: AgentRegistry = scenario.take_shared();
+        {
+            let clock = clock::create_for_testing(scenario.ctx());
+            let _id = agent_identity::register_agent(
+                &mut registry, AGENT, string::utf8(b"ipfs://m"), &clock, scenario.ctx(),
+            );
+            clock::destroy_for_testing(clock);
+        };
+        test_scenario::return_shared(registry);
+        scenario.next_tx(ADMIN);
+        {
+            let admin: AdminCap = scenario.take_from_sender();
+            let mut policy: SpendingPolicy<SUI> = scenario.take_shared();
+            spending_policy::add_recipient<SUI>(&admin, &mut policy, RECIPIENT);
+            {
+                let identity: AgentIdentity = scenario.take_shared();
+                spending_policy::bind_identity<SUI>(&admin, &mut policy, &identity, scenario.ctx());
+                test_scenario::return_shared(identity);
+            };
+            test_scenario::return_shared(policy);
+            // Hand the capability to the agent for the next transaction.
+            sui::transfer::public_transfer(admin, AGENT);
+        };
+        scenario.next_tx(AGENT);
+        {
+            let admin: AdminCap = scenario.take_from_sender();
+            let mut policy: SpendingPolicy<SUI> = scenario.take_shared();
+            let identity: AgentIdentity = scenario.take_shared();
+            let clock = clock::create_for_testing(scenario.ctx());
+            // The proof is minted while the recipient is still allowed.
+            let proof = spending_policy::generate_approval_proof<SUI>(
+                &mut policy, &identity, 40, RECIPIENT, 60_000, &clock, scenario.ctx(),
+            );
+            // The recipient leaves the allowlist before settlement.
+            spending_policy::remove_recipient<SUI>(&admin, &mut policy, RECIPIENT);
+            // Settlement must abort with ERecipientNotAllowed (4).
+            spending_policy::consume_approval_proof<SUI>(&policy, &identity, proof, &clock);
+            // Unreachable: the consume above aborts. The cleanup keeps the
+            // locals consumed so the test module compiles.
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(identity);
+            test_scenario::return_shared(policy);
+            scenario.return_to_sender(admin);
         };
         scenario.end();
     }
