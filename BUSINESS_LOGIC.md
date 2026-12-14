@@ -112,6 +112,8 @@ Only the admin cap can clear an admin pause; the owner path aborts with `EPaused
 | **Amounts** | Whole numbers of the smallest unit of USDC (one USDC = 1,000,000 units). Rounding happens before the request reaches the contract. |
 | **Public record** | Registration, revocation, policy creation, allowlist changes, approvals and proof issuance are all public events, readable by anyone. No amounts, balances or payees are secret. |
 
+**Window type:** the daily budget uses a rolling 24-hour window. Every payment counts for 24 hours from its own timestamp and then stops counting. There is no fixed window and no reset time; the limit is recalculated on every check from the stored payments (TRSLSCA-8 option 2, sliding window).
+
 ---
 
 ## 4. Real-world examples
@@ -225,4 +227,4 @@ None of this is hidden in the code: every gap above is the absence of a feature 
 
 ---
 
-*Document version 2.4 — aligned with the remediated `remediation/hackenproof-2026` branch at its tip: two authorization paths, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle USDC settlement, rolling 24 h budget, 58 tests verified with `sui 1.85.2`. Supersedes rev. 1.2, which described `truslay_contracts` and `evaluate_transfer`. Prepared for HackenProof Contract No. 23112026/01.*
+*Document version 2.5 — aligned with the remediated `remediation/hackenproof-2026` branch at its tip: two authorization paths, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle USDC settlement, rolling 24 h budget, 58 tests verified with `sui 1.85.2`. Supersedes rev. 1.2, which described `truslay_contracts` and `evaluate_transfer`. Prepared for HackenProof Contract No. 23112026/01.*

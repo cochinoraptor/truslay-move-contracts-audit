@@ -832,7 +832,7 @@ This version stores no API-key hash: identity is `owner` + `agent` addresses onl
 
 ### 14.4 Time and arithmetic edges
 
-- The daily limit is a strict rolling 24 h window: every spend counts for 24 h and then stops counting, so no set of spends less than 24 h apart can exceed `max_daily`.
+- The daily limit is a strict rolling 24 h window: every spend counts for 24 h and then stops counting, so no set of spends less than 24 h apart can exceed `max_daily`. There is **no fixed window and no reset point**: `roll_window` recomputes the budget from the stored spends on every check. This is TRSLSCA-8 option 2 ("move to a sliding window"); the report's option 1 ("keep the fixed window as documented") does not apply to this branch, because the fixed reset was removed in `baa01d8`.
 - `now + validity_ms` is an unchecked `u64` addition; it overflows only after ~584 million years of clock time.
 - `validity_ms = 0` is rejected at generation (`EValidityTooLong`), so a proof that is expired at issuance cannot be minted.
 - `set_limits` can lower `max_daily` below the current `window_spent`; the policy then cannot spend until the window rolls. That is a fail-closed state, not a bypass, but it is a configuration footgun.
@@ -885,4 +885,4 @@ The global `AdminCap` is a centralized control point. In production, this capabi
 
 ---
 
-*Document version 4.5 — aligned with the remediated `remediation/hackenproof-2026` branch at its tip (package rename, `check_and_update` and `check_and_update_with_identity` in place of `evaluate_transfer`, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle settlement model, rolling 24 h ledger, 58 tests verified with `sui 1.85.2-e36218779b8c`). Supersedes rev. 3.3, which described `truslay_contracts` at commit `2309caf`. Prepared for HackenProof Contract No. 23112026/01.*
+*Document version 4.6 — aligned with the remediated `remediation/hackenproof-2026` branch at its tip (package rename, `check_and_update` and `check_and_update_with_identity` in place of `evaluate_transfer`, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle settlement model, rolling 24 h ledger, 58 tests verified with `sui 1.85.2-e36218779b8c`). Supersedes rev. 3.3, which described `truslay_contracts` at commit `2309caf`. Prepared for HackenProof Contract No. 23112026/01.*

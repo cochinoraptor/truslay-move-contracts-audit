@@ -225,6 +225,14 @@ numbers and 16 is a gap. The view `total_spent()` now returns `u128` (ABI change
 `total_spent_widens_past_u64_max` and `total_spent_accumulates_across_windows`. Test count 57 → 58
 (43 policy + 14 identity + 1 mock). New SHA-256 and line count (796) in section 3.1.
 
+### 6.6 TRSLSCA-8 documentation alignment (2026-12-14)
+
+No code change. The branch already uses the report's option 2 (sliding window, `baa01d8`), so the
+documentation was aligned to it: `SPECIFICATION.md` §14.4, `README.md`, `BUSINESS_LOGIC.md`,
+`docs/COVERAGE_MATRIX.md` §1.1 and the TRSLSCA-8 row of `REMEDIATION_SUMMARY.md` now state
+explicitly that the window is rolling with no reset point, and that option 1 ("keep the fixed window
+as documented") does not apply. Test count stays 58; `sources/` and `tests/` are unchanged.
+
 ### 6.2 Original rewrite (2026-12-04)
 
 Rewrote the documentation for the `agent_firewall` state: package rename, `check_and_update` /
@@ -246,5 +254,5 @@ remediation, 16 hours for the remediation check.
 
 ---
 
-*Document version 4.4 — aligned with the remediated `agent_firewall` package (58 tests, `sui 1.85.2`).
+*Document version 4.5 — aligned with the remediated `agent_firewall` package (58 tests, `sui 1.85.2`).
 Revision 1.4 described `truslay_contracts` at `2309caf` with 23 tests.*

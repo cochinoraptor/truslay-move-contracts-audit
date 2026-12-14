@@ -101,7 +101,7 @@ same dependency tree on any machine even though `Move.toml` names the `framework
 
 ## Known limitations
 
-Stated in full in `SPECIFICATION.md` §14. The three that matter most to an integrator:
+Stated in full in `SPECIFICATION.md` §14. The four that matter most to an integrator:
 
 1. `ApprovalProof` is an in-PTB receipt, **not** a Circle-verified signature. Sui has no ERC-20
    allowance; only the same-PTB atomic gate makes a payment impossible without authorization.
@@ -112,6 +112,10 @@ Stated in full in `SPECIFICATION.md` §14. The three that matter most to an inte
 4. The global `AdminCap` is a centralized control point. In production, this capability will be held
    by a multisig or governance object to mitigate the risk of a single point of failure, as
    recommended by HackenProof.
+
+The daily limit is a **rolling** 24 h window, not a fixed one. Every spend counts for exactly 24 h
+from its own timestamp and then stops counting; there is no reset point. This is TRSLSCA-8 option 2
+(sliding window), and it is the behavior `roll_window` and the window tests enforce.
 
 Also: `set_limits` can lower `max_daily` below the current `window_spent`, which blocks spending
 until the window rolls (fail closed).

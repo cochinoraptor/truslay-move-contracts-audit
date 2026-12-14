@@ -30,6 +30,8 @@ branch tip. Reference run: `sui 1.85.2-e36218779b8c`, **58 tests passed, 0 faile
 
 ### 1.1 Rolling 24 h window (TRSLSCA-8)
 
+The window is rolling, not fixed. `roll_window` stores each spend with its timestamp and recomputes the budget as the sum inside `(now - 24h, now]` on every check, so there is no reset point (TRSLSCA-8 option 2, sliding window).
+
 | # | Edge case | Expected behaviour | Coverage | Test |
 |---|---|---|---|---|
 | W1 | Spend at `t = DAY - 1 ms`, then the full cap again at `t = 2*DAY - 2 s` | Abort `EExceedsDaily` (3): the first spend is still inside `(now - 24h, now]` | **Tested** | `window_prorated_carry_bypass_aborts` |
