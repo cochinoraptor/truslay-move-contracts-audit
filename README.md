@@ -9,7 +9,7 @@ the HackenProof Preliminary Report; see [`REMEDIATION_SUMMARY.md`](REMEDIATION_S
 | Path | Lines | Role |
 |---|---|---|
 | `sources/agent_identity.move` | 365 | `AgentRegistry`, `AgentIdentity` (shared): registration, metadata, reputation, one-way revocation, `AdminCap` |
-| `sources/spending_policy.move` | 803 | `SpendingPolicy<T>` (shared) and `ApprovalProof`: per-tx / 24 h limits, allowlist, pause/revoke, atomic check, proof lifecycle |
+| `sources/spending_policy.move` | 801 | `SpendingPolicy<T>` (shared) and `ApprovalProof`: per-tx / 24 h limits, allowlist, pause/revoke with admin-pause latch, atomic check, proof lifecycle |
 | `sources/mock_usdc.move` | 55 | **Test fixture only** (`MOCK_USDC` one-time witness + `mint`). Out of audit scope. |
 
 Only the two modules above are in scope. Everything else — the manifest, the tests and the

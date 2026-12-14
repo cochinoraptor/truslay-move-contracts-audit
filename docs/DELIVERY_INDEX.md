@@ -58,7 +58,8 @@ objects, 23 tests) and would have mis-described the code under review. What chan
 - new sections for the **`ApprovalProof`** capability (`generate_approval_proof`,
   `consume_approval_proof`), with the policy/identity checks inside `consume_approval_proof` itself
   (TRSLSCA-1) and the atomic in-PTB receipt model (TRSLSCA-2);
-  **pause/unpause** (admin and owner paths), **`bind_identity`** and **`remove_recipient`**;
+  **pause/unpause** (admin and owner paths) with the admin-pause latch (TRSLSCA-3),
+  **`bind_identity`** and **`remove_recipient`**;
 - **shared objects** and **sponsored transactions** documented as first-class design decisions;
 - the **Circle USDC architecture** stated plainly: the contracts generate authorization, they never
   transfer USDC;

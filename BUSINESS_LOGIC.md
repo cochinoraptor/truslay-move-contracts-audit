@@ -91,6 +91,8 @@ Three levels of stop exist, and they are different on purpose:
 | `revoke` (policy) | **No** | Zeroes both limits and latches the policy; nothing can restore it. |
 | `revoke_agent` / `revoke_agent_as_owner` (identity) | **No** | The identity is marked revoked; every identity-aware approval path aborts. |
 
+Only the admin cap can clear an admin pause; the owner path aborts with `EPausedByAdmin` (19) if it attempts to unpause.
+
 **Important, stated plainly:** the identity kill switch reaches `check_and_update_with_identity`, `generate_approval_proof`, `consume_approval_proof` and `bind_identity`. The legacy `check_and_update` does not take the identity, but it now aborts (`EIdentityRequired`) on any policy that is bound, so a bound policy cannot spend through it. A policy that is never bound to an identity has no identity to revoke; keep unbound policies out of production.
 
 ---
