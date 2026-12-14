@@ -8,7 +8,7 @@ the HackenProof Preliminary Report; see [`REMEDIATION_SUMMARY.md`](REMEDIATION_S
 
 | Path | Lines | Role |
 |---|---|---|
-| `sources/agent_identity.move` | 365 | `AgentRegistry`, `AgentIdentity` (shared): registration, metadata, reputation, one-way revocation, `AdminCap` |
+| `sources/agent_identity.move` | 354 | `AgentRegistry`, `AgentIdentity` (shared): registration, metadata, reputation, one-way revocation, `AdminCap` |
 | `sources/spending_policy.move` | 801 | `SpendingPolicy<T>` (shared) and `ApprovalProof`: per-tx / 24 h limits, allowlist, pause/revoke with admin-pause latch, atomic check, proof lifecycle |
 | `sources/mock_usdc.move` | 55 | **Test fixture only** (`MOCK_USDC` one-time witness + `mint`). Out of audit scope. |
 
@@ -21,7 +21,7 @@ tip after the TRSLSCA-1 remediation. The frozen state that was audited is `main`
 
 | File | SHA-256 |
 |---|---|
-| `sources/agent_identity.move` | `da4eb4d0019903f758ad0de0cbf069cfe116c46f00def9378f345e3b166dc060` |
+| `sources/agent_identity.move` | `89cb20ce9a580c8addd992ebcaa2dd14e3f13466cd9261236953aeb67c598db2` |
 | `sources/spending_policy.move` | `c26128917330c44dade033bd3381253a73778e2b6243f141c475494754886e77` |
 | `sources/mock_usdc.move` | `7560c8904b581b74305d2d6d0417cdfdbe48cb50923d682cc06af6f7f245bf88` |
 
@@ -109,6 +109,9 @@ Stated in full in `SPECIFICATION.md` §14. The three that matter most to an inte
    The consumer must still compare `proof_amount` and `proof_recipient` with the payment.
 3. `record_action` accepts only the identity's owner or its agent, but reputation is still
    self-reported.
+4. The global `AdminCap` is a centralized control point. In production, this capability will be held
+   by a multisig or governance object to mitigate the risk of a single point of failure, as
+   recommended by HackenProof.
 
 Also: `set_limits` can lower `max_daily` below the current `window_spent`, which blocks spending
 until the window rolls (fail closed).

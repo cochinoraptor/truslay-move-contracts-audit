@@ -1,15 +1,14 @@
 /// agent_identity.move — On-chain identity for AI agents (ERC-8004 analogue).
 ///
 /// Design (DECISIONS.md D7), frozen for the Q1 2027 firewall integration:
-/// * `AgentRegistry` is shared and created in `init`; it is the global id counter
-///   and holds the governor address.
+/// * `AgentRegistry` is shared and created in `init`; it is the global id counter.
 /// * `AdminCap` is minted to the publisher in `init`. Every privileged mutation
 ///   takes `&AdminCap`: the capability IS the authorization, never a
 ///   caller-supplied address.
 /// * `AgentIdentity` is SHARED, not owned. Sui only accepts objects as
 ///   transaction inputs when the sender owns them, so an admin-held identity
-///   could never be revoked by the governor while the agent holds it. Sharing it
-///   lets the governor revoke and the agent record actions in their own
+///   could never be revoked by the admin while the agent holds it. Sharing it
+///   lets the admin revoke and the agent record actions in their own
 ///   transactions. Authorization therefore lives in the `owner` / `agent` fields
 ///   and is checked against `ctx.sender()`, never against object ownership.
 /// * `revoked` is a one-way latch: there is no `unrevoke`, so a revocation can
@@ -27,8 +26,6 @@ module agent_firewall::agent_identity {
     const MAX_METADATA_LEN: u64 = 512;
 
     // ---------- Errors ----------
-    /// Caller does not hold the AdminCap required by this path.
-    const ENotAdmin: u64 = 1;
     /// The agent identity has been revoked (kill switch tripped).
     const EAgentRevoked: u64 = 2;
     /// Metadata URI is empty or longer than `MAX_METADATA_LEN`.
@@ -60,14 +57,9 @@ module agent_firewall::agent_identity {
         id: UID,
         /// Monotonic counter; the id of an agent is its predecessor + 1.
         total_agents: u64,
-        /// Address recorded as the deploy-time governor (publisher in `init`).
-        /// Exposed by `governor()` for off-chain monitors. It is NOT an
-        /// authorization source: authority is the `AdminCap`, so a stale or
-        /// unused governor address cannot grant rights (TRSLSCA-6).
-        governor: address,
     }
 
-    /// Identity of one agent. Shared object, so both governor and agent can reach it.
+    /// Identity of one agent. Shared object, so both the admin and the agent can reach it.
     public struct AgentIdentity has key {
         id: UID,
         /// Sequential registry id (1, 2, 3, ...). Stable across the object's life.
@@ -80,7 +72,7 @@ module agent_firewall::agent_identity {
         agent: address,
         /// Metadata URI (name, capabilities, public key location).
         metadata_uri: String,
-        /// Reputation counter: +1 per recorded action, penalizable by the governor.
+        /// Reputation counter: +1 per recorded action, penalizable by the admin cap holder.
         reputation: u64,
         /// Registration time (ms since epoch).
         created_ms: u64,
@@ -124,7 +116,7 @@ module agent_firewall::agent_identity {
         at_ms: u64,
     }
 
-    /// Emitted when the governor penalizes an agent.
+    /// Emitted when the admin penalizes an agent.
     public struct AgentPenalized has copy, drop {
         agent_id: u64,
         amount: u64,
@@ -137,7 +129,6 @@ module agent_firewall::agent_identity {
         let registry = AgentRegistry {
             id: object::new(ctx),
             total_agents: 0,
-            governor: ctx.sender(),
         };
         transfer::share_object(registry);
         transfer::public_transfer(AdminCap { id: object::new(ctx) }, ctx.sender());
@@ -187,7 +178,7 @@ module agent_firewall::agent_identity {
             at_ms: now,
         });
 
-        // Shared, not transferred: the governor must be able to reach it.
+        // Shared, not transferred: the admin must be able to reach it.
         transfer::share_object(identity);
         agent_id
     }
@@ -282,7 +273,7 @@ module agent_firewall::agent_identity {
     /// Deducts reputation. Admin only.
     ///
     /// PATCHED: the previous version took `by: address` and checked
-    /// `by == registry.governor`. That argument was attacker-controlled, so any
+    /// `by == the deploy-time governor address`. That argument was attacker-controlled, so any
     /// caller could pass the governor's address and penalize any agent. The
     /// capability replaces the spoofable address.
     public fun penalize(
@@ -333,7 +324,6 @@ module agent_firewall::agent_identity {
     public fun updated_ms(identity: &AgentIdentity): u64 { identity.updated_ms }
 
     public fun total_agents(registry: &AgentRegistry): u64 { registry.total_agents }
-    public fun governor(registry: &AgentRegistry): address { registry.governor }
 
     /// Empty URIs and oversized URIs are both rejected; a blank URI would make
     /// the identity unidentifiable off-chain.
@@ -350,7 +340,6 @@ module agent_firewall::agent_identity {
         transfer::share_object(AgentRegistry {
             id: object::new(ctx),
             total_agents: 0,
-            governor: ctx.sender(),
         })
     }
 

@@ -21,7 +21,7 @@ CLI 1.85.2 (`sui 1.85.2-e36218779b8c`).
 ## 1. Deliverable checklist
 
 - [x] **Complete source code** — `sources/spending_policy.move` (801 lines) and
-      `sources/agent_identity.move` (365 lines), plus `sources/mock_usdc.move` (55 lines, test fixture,
+      `sources/agent_identity.move` (354 lines), plus `sources/mock_usdc.move` (55 lines, test fixture,
       out of scope). SHA-256 recorded in §3.1.
 - [x] **`Move.toml` with dependencies** — `name = "agent_firewall"`, `edition = "2024.beta"`,
       `license = "BSL-1.1"`, single `Sui` framework dependency (`rev = "framework/testnet"`), address
@@ -61,7 +61,7 @@ CLI 1.85.2 (`sui 1.85.2-e36218779b8c`).
 |---|---|---|
 | `Move.toml` | Package manifest, framework dependency, edition | updated for `agent_firewall` |
 | `Move.lock` | Resolved dependency graph; pins `Sui` + `MoveStdlib` to `25e8dad32548bef9386a084f45e5ef233817d81b` (env `testnet`) | present |
-| `sources/agent_identity.move` | Registry, identity, metadata, reputation, revocation, `AdminCap` (365 lines) | in scope |
+| `sources/agent_identity.move` | Registry, identity, metadata, reputation, revocation, `AdminCap` (354 lines) | in scope |
 | `sources/spending_policy.move` | Policy, limits, rolling window, allowlist, pause/revoke, atomic check, `ApprovalProof` (801 lines) | in scope |
 | `sources/mock_usdc.move` | `MOCK_USDC` test currency (55 lines) | test fixture, out of scope |
 | `tests/agent_identity_tests.move` | Identity unit tests (13) | supporting evidence |
@@ -93,7 +93,7 @@ The audited modules were not edited during the documentation pass.
 
 | File | SHA-256 |
 |---|---|
-| `sources/agent_identity.move` | `da4eb4d0019903f758ad0de0cbf069cfe116c46f00def9378f345e3b166dc060` |
+| `sources/agent_identity.move` | `89cb20ce9a580c8addd992ebcaa2dd14e3f13466cd9261236953aeb67c598db2` |
 | `sources/spending_policy.move` | `c26128917330c44dade033bd3381253a73778e2b6243f141c475494754886e77` |
 | `sources/mock_usdc.move` | `7560c8904b581b74305d2d6d0417cdfdbe48cb50923d682cc06af6f7f245bf88` |
 
@@ -107,7 +107,7 @@ Reproduce with `sha256sum sources/*.move`.
 | `.move` / `Move.toml` / `Move.lock` untouched | `git status` | no change from the documentation pass |
 | Secrets / credentials scan | manual review of both modules and `Move.toml` | none found |
 | External dependencies limited to the Sui framework | `Move.toml` review | confirmed |
-| **Build** | `sui move build` with `sui 1.85.2-e36218779b8c` | **exit 0** — no errors; 19 linter warnings, none fixed because the code is frozen |
+| **Build** | `sui move build` with `sui 1.85.2-e36218779b8c` | **exit 0** — no errors; 18 linter warnings (19 before the TRSLSCA-6 deletion removed `WC09011`) |
 | **Unit tests executed** | `sui move test` with `sui 1.85.2-e36218779b8c` | **57 passed, 0 failed** — `Test result: OK. Total tests: 57; passed: 57; failed: 0`, exit 0 |
 | Test-harness fix | two `EC04007` incompatible-type errors in `tests/spending_policy_tests.move` (admin cap of the wrong module) | fixed inside `tests/` only; the two `AdminCap` structs were not merged |
 | Source digests after the run | `sha256sum sources/*.move` | identical to §3.1 |
@@ -206,6 +206,15 @@ Implemented option (b): deleted `expire_approval_proof` and `transfer_approval_p
 `ApprovalProofExpired` event, and removed `store` from `ApprovalProof` so the proof cannot leave its
 PTB. Documentation now states that the proof is an atomic, in-PTB receipt. The transfer test was
 deleted; the three TRSLSCA-1 settlement tests now mint and consume in one PTB. Test count is 57.
+
+### 6.4 TRSLSCA-6 dead-code removal (2026-12-14)
+
+Deleted the unused `AgentRegistry.governor` field, the `governor()` view and the `ENotAdmin` constant
+from `sources/agent_identity.move`: `-11` lines (365 → 354) and one warning (`WC09011`) fewer. `AdminCap`
+still has `key, store`. The new SHA-256 is in §3.1. Documentation now records the
+operational mitigation: the global `AdminCap` is a centralized control point, and in production it will
+be held by a multisig or governance object, as recommended by HackenProof. Test count stays 57; no test
+referenced the removed items.
 
 ### 6.2 Original rewrite (2026-12-04)
 

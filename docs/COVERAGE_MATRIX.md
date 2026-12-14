@@ -104,7 +104,7 @@ branch tip. Reference run: `sui 1.85.2-e36218779b8c`, **57 tests passed, 0 faile
 | `ApprovalProof` is an internal capability, not a Circle-verified signature; only the same-PTB gate is an on-chain restriction | **Known** | `SPECIFICATION.md` §8, §14.1 |
 | `consume_approval_proof` re-checks the policy and identity, but not the allowlist or the budget; the settler must compare `proof_amount` and `proof_recipient` | **Known; integration requirement** | `SPECIFICATION.md` §2.9, §8, §14.1 |
 | `window_start_ms + DAY_MS` and `now + validity_ms` unchecked (unreachable overflow) | **Known, unreachable** | `SPECIFICATION.md` §14.4 |
-| `ENotAdmin` constant unused | Cosmetic, compiler warning `WC09011` | `SPECIFICATION.md` §1.3 |
+| `ENotAdmin` constant unused | Removed (TRSLSCA-6); warning `WC09011` is gone | `REMEDIATION_SUMMARY.md` |
 | Events not asserted by any test | `sui::test_scenario` exposes no event store | §7 below |
 
 ## 5. Classes that do not apply to this codebase
@@ -165,7 +165,7 @@ branch tip. Reference run: `sui 1.85.2-e36218779b8c`, **57 tests passed, 0 faile
 | TRSLSCA-3 | Owner cannot overwrite or lift an admin pause | `owner_cannot_overwrite_admin_pause`, `owner_cannot_lift_admin_pause` |
 | TRSLSCA-4 | Legacy gate fails closed on a bound policy | `check_and_update_rejects_bound_policy`, `check_and_update_rejects_bound_revoked_policy` |
 | TRSLSCA-5 | `record_action` sender check | `record_action_rejects_stranger`, `record_action_allows_agent`, `record_action_allows_owner` |
-| TRSLSCA-6 | Documentation only; no new code path | — |
+| TRSLSCA-6 | Dead `governor` field, `governor()` view and `ENotAdmin` removed; multisig note added | — |
 | TRSLSCA-7 | `total_spent` overflow guard | `spend_overflow_aborts` |
 | TRSLSCA-8 | Rolling 24 h ledger | `window_boundary_does_not_double_budget`, `window_prorated_carry_bypass_aborts`, `window_reopens_after_two_days` |
 | TRSLSCA-9 | Binding owner check and single binding | `bind_identity_rejects_foreign_owner`, `bind_identity_rejects_second_identity` |

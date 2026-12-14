@@ -161,7 +161,7 @@ public fun record_action(identity: &mut AgentIdentity, kind: String, amount: u64
 The function asserts `ctx.sender() == identity.owner || ctx.sender() == identity.agent`
 (`ENotAuthorized`) before `assert_active`. No third party can increment an active identity's
 `reputation` or emit a fabricated `AgentAction`. The score is still self-reported by the owner and
-agent, so it must not be treated as independently verified; the governor's `penalize` is a
+agent, so it must not be treated as independently verified; the admin cap holder's `penalize` is a
 correction, not a proof. Closed as TRSLSCA-5; the firewall must pass `ctx` at its call sites.
 
 ### INT-017 — a proof is not a Circle-verified authorization (HIGH, design)

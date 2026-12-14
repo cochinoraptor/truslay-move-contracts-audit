@@ -2,11 +2,11 @@
 
 **Package:** `agent_firewall`
 **Language:** Sui Move (Move 2024, `edition = "2024.beta"`)
-**Modules:** `sources/agent_identity.move` (365 lines) and `sources/spending_policy.move` (801 lines)
+**Modules:** `sources/agent_identity.move` (354 lines) and `sources/spending_policy.move` (801 lines)
 **Contract reference:** HackenProof Contract No. 23112026/01
 **Client:** Luis Guillermo Sanchez Jaramillo (Truslay, Colombia)
 **Auditor:** hProof OÜ (Estonia), rep. Dmytro Matviiv
-**Verified state:** branch `remediation/hackenproof-2026`, HEAD at the branch tip (`agent_firewall`, TRSLSCA-1 settlement re-checks and the TRSLSCA-2 atomic receipt), build exit 0 and 57/57 tests passing with `sui 1.85.2-e36218779b8c`. The frozen state that was audited is `main` at `3088b55`. This document supersedes revision 3.3, which described the previous `truslay_contracts` source (`evaluate_transfer`, owned objects, 23 tests).
+**Verified state:** branch `remediation/hackenproof-2026`, HEAD at the branch tip (`agent_firewall`, TRSLSCA-1 settlement re-checks, the TRSLSCA-2 atomic receipt and the TRSLSCA-6 dead-code removal), build exit 0 and 57/57 tests passing with `sui 1.85.2-e36218779b8c`. The frozen state that was audited is `main` at `3088b55`. This document supersedes revision 3.3, which described the previous `truslay_contracts` source (`evaluate_transfer`, owned objects, 23 tests).
 
 ---
 
@@ -17,7 +17,7 @@ Truslay lets a principal (a person or a company) delegate spending to an autonom
 - an **agent identity** (`AgentIdentity`) — *who is this agent, who governs it, and has the kill switch been tripped?*
 - a **spending policy** (`SpendingPolicy<T>`) — *how much may this agent move per transaction and per 24 h, to which recipients, and is it currently frozen?*
 
-Both are **shared objects**, not owned ones. That is the single most important structural decision in the package: on Sui only an object's owner may pass it as a transaction input, so an identity held by an admin could never be revoked by the governor while the agent is spending under it. Sharing the objects moves authorization out of object ownership and into explicit field checks against `ctx.sender()` (`owner`, `agent`). It also makes the package compatible with *sponsored transactions*: the agent's address signs the action, Truslay pays the gas (§7).
+Both are **shared objects**, not owned ones. That is the single most important structural decision in the package: on Sui only an object's owner may pass it as a transaction input, so an identity held by an admin could never be revoked by the admin while the agent is spending under it. Sharing the objects moves authorization out of object ownership and into explicit field checks against `ctx.sender()` (`owner`, `agent`). It also makes the package compatible with *sponsored transactions*: the agent's address signs the action, Truslay pays the gas (§7).
 
 The two modules **do** call each other. `spending_policy` imports `agent_identity` and, on every identity-aware path, asserts that the policy's bound identity is the one supplied and that the identity is not revoked (§3). The identity kill switch is therefore enforced on-chain, not merely recorded (§4.2, INV-10).
 
@@ -50,7 +50,6 @@ The module is minimal: no balances, no allowlist, no time-window logic. Its only
 
 | Code | Name | Raised when |
 |---|---|---|
-| `1` | `ENotAdmin` | Declared but **never used** in this version: every admin path takes `&AdminCap` instead of comparing an address, so the compiler warns `WC09011` (unused constant). It is documented here because the code declares it. |
 | `2` | `EAgentRevoked` | `assert_active` (and therefore `record_action`, `bind_identity` and every proof path) is called on a revoked identity. |
 | `3` | `EMetadataTooLong` | Metadata URI is empty or longer than `MAX_METADATA_LEN`. |
 | `4` | `EInvalidAgent` | `register_agent` received the zero address as the operational agent. |
@@ -58,7 +57,7 @@ The module is minimal: no balances, no allowlist, no time-window logic. Its only
 | `6` | `ERegistryOverflow` | `total_agents` would exceed `u64` (guard `registry.total_agents < 0xFFFF_FFFF_FFFF_FFFF`). |
 | `7` | `ENotAuthorized` | `record_action` caller is neither `identity.owner` nor `identity.agent`. |
 
-Codes are module-local: `1` here is `ENotAdmin`, while `1` in `spending_policy` is `ENotAgent`. Abort codes must always be read with the failing module.
+Codes are module-local: `2` here is `EAgentRevoked`, while `2` in `spending_policy` names a different error. Abort codes must always be read with the failing module. Code `1` is no longer used here: TRSLSCA-6 removed `ENotAdmin`, and the remaining codes keep their numbers.
 
 ### 1.4 Structures
 
@@ -76,11 +75,10 @@ Governance capability, minted **once** in `init` to the publisher. `key, store` 
 public struct AgentRegistry has key {
     id: UID,
     total_agents: u64,
-    governor: address,
 }
 ```
 
-Shared in `init`. The global id counter (`agent_id` of a new identity is `total_agents + 1`) and the recorded governor (the publisher). `total_agents` is monotone; ids are never reused.
+Shared in `init`. The global id counter (`agent_id` of a new identity is `total_agents + 1`). `total_agents` is monotone; ids are never reused.
 
 #### `AgentIdentity`
 
@@ -105,7 +103,7 @@ public struct AgentIdentity has key {
 | `owner` | `address` | Governing address: the `register_agent` sender. Required by `revoke_agent_as_owner`. |
 | `agent` | `address` | Operational address allowed to spend under a policy. Set once; immutable, so a rotated key needs a new identity on purpose. |
 | `metadata_uri` | `String` | Off-chain metadata pointer (name, capabilities, public-key location). 1–512 bytes. |
-| `reputation` | `u64` | `+1` per `record_action`, decremented by the governor through `penalize`. Self-reported (§14.2). |
+| `reputation` | `u64` | `+1` per `record_action`, decremented by the admin cap holder through `penalize`. Self-reported (§14.2). |
 | `created_ms`, `updated_ms` | `u64` | Registration and last-metadata-update timestamps from the native `Clock`. |
 | `revoked` | `bool` | One-way kill switch. There is no `unrevoke`. |
 
@@ -129,7 +127,7 @@ All are `has copy, drop` and emitted with `sui::event::emit`.
 fun init(ctx: &mut TxContext)
 ```
 
-Creates `AgentRegistry { total_agents: 0, governor: ctx.sender() }`, shares it, and transfers a fresh `AdminCap` to the publisher. Runs exactly once, at publish. The test runner does not execute `init`, which is why the module ships two `#[test_only]` constructors (§1.8).
+Creates `AgentRegistry { total_agents: 0 }`, shares it, and transfers a fresh `AdminCap` to the publisher. Runs exactly once, at publish. The test runner does not execute `init`, which is why the module ships two `#[test_only]` constructors (§1.8).
 
 ### 1.7 Lifecycle functions
 
@@ -201,7 +199,7 @@ Admin only. `reputation = max(0, reputation - amount)` (saturating, no underflow
 | `agent_id` / `owner_of` / `agent_of` | views | `u64` id, governing address, operational address. |
 | `reputation` / `metadata_uri` | views | `u64`, `String`. |
 | `is_revoked` / `created_ms` / `updated_ms` | views | `bool`, `u64`, `u64`. |
-| `total_agents` / `governor` | views on `&AgentRegistry` | Counter and governor address. |
+| `total_agents` | view on `&AgentRegistry` | Global id counter. |
 
 Private helper: `is_valid_metadata(&String): bool` — `0 < length <= MAX_METADATA_LEN`.
 
@@ -602,7 +600,7 @@ Both `AgentIdentity` and `SpendingPolicy<T>` are shared with `transfer::share_ob
 
 1. **Any sender may pass them as inputs.** Sui's ownership rule stops applying, so every privileged action must authenticate through a field (`owner`, `agent`) or a capability. That is what the module does.
 2. **The agent can act autonomously.** The policy is not held by the principal's wallet, so the agent's own address can submit `check_and_update` / `generate_approval_proof` without the principal signing each payment. The old owned-policy design could not do this.
-3. **The governor can revoke while the agent holds the identity.** Sharing is what makes the kill switch reachable at all.
+3. **The admin can revoke while the agent holds the identity.** Sharing is what makes the kill switch reachable at all.
 4. **Sequencing.** A shared object cannot be used in the transaction that creates it; it must be used from the *next* transaction onwards (the unit tests reflect this: they advance the scenario before taking a shared object).
 5. **Sponsored transactions.** Sui separates the **sender** (who authorizes and whose address `ctx.sender()` returns) from the **gas owner** (who pays the fee, in SUI). Because these objects are shared and authorization is field-based, Truslay can sponsor gas for an agent transaction: the agent's address signs, Truslay pays, and `ctx.sender()` is still the agent — the policy check is unaffected. Sponsorship never grants authority and never touches the USDC budget (§8.4).
 6. **Contention.** A shared object is a serialization point: concurrent spends under one policy queue on it, and a busy policy can hit object contention. Per-agent policies keep the blast radius small.
@@ -737,7 +735,7 @@ agent_firewall = "0x0"
 | Build | `sui move build` → exit 0, 20 linter warnings, no errors |
 | Tests | `sui move test` → `Test result: OK. Total tests: 57; passed: 57; failed: 0`, exit 0 |
 
-Warnings are style-only (with one informational note) and none was fixed (the code is frozen): `WC02021` duplicate alias ×12, `WC09001` unused alias ×4, `WC09002` unused parameter (`bind_identity`'s `ctx`) ×1, `WC04037` deprecated `coin::create_currency` in `mock_usdc` ×1, `WC09011` unused constant (`ENotAdmin`) ×1.
+Warnings are style-only (with one informational note) and none was fixed (the code is frozen): `WC02021` duplicate alias ×12, `WC09001` unused alias ×4, `WC09002` unused parameter (`bind_identity`'s `ctx`) ×1, `WC04037` deprecated `coin::create_currency` in `mock_usdc` ×1. In total 18 warnings, none fixed for the frozen code that was audited; the TRSLSCA-6 deletion removed `WC09011`, so the current build prints 18.
 
 Reproduce:
 
@@ -825,7 +823,7 @@ The proof is an atomic, in-PTB receipt (TRSLSCA-2): it cannot leave the transact
 
 ### 14.2 `record_action` is self-reported, not independently verified
 
-Only the identity's `owner` or its `agent` may call it (`ENotAuthorized`), and it requires `!revoked`. A third party cannot increment another identity's `reputation` or emit a fabricated `AgentAction`. The score is still self-reported: the owner and the agent control what they record, and `penalize` (admin-only) is the governor's correction. Treat `reputation` as a hint, never as an independently verified score.
+Only the identity's `owner` or its `agent` may call it (`ENotAuthorized`), and it requires `!revoked`. A third party cannot increment another identity's `reputation` or emit a fabricated `AgentAction`. The score is still self-reported: the owner and the agent control what they record, and `penalize` (admin-only) is the admin cap holder's correction. Treat `reputation` as a hint, never as an independently verified score.
 
 ### 14.3 No credential on-chain
 
@@ -846,6 +844,8 @@ This version stores no API-key hash: identity is `owner` + `agent` addresses onl
 
 Nothing constrains who holds either `AdminCap`, how many exist, or whether the `UpgradeCap` is burned. Both caps are minted to the publisher at `init`; a production deployment should move them to a multisig and decide the upgrade policy before publishing (§10).
 
+The global `AdminCap` is a centralized control point. In production, this capability will be held by a multisig or governance object to mitigate the risk of a single point of failure, as recommended by HackenProof. TRSLSCA-6 removed the unused `governor` field, the `governor()` view and the `ENotAdmin` constant, so possession of the cap is the only authority and no address field is written and never read.
+
 ### 14.7 No event assertions in tests
 
 `sui::test_scenario` exposes no event store to Move unit tests, so the 17 event types are verified by source inspection, not by assertion (§15.3).
@@ -858,13 +858,13 @@ Nothing constrains who holds either `AdminCap`, how many exist, or whether the `
 
 | Element | Count | Where documented |
 |---|---|---|
-| `agent_identity` public functions | 21 (incl. 2 `#[test_only]`) | §1.6–§1.8 |
+| `agent_identity` public functions | 20 (incl. 2 `#[test_only]`) | §1.6–§1.8 |
 | `spending_policy` public functions | 37 (incl. 3 `#[test_only]`) | §2.6–§2.11 |
 | Private helpers | 6 (`is_valid_metadata`, `validate_and_debit`, `assert_identity_binding`, `pause_internal`, `roll_window`, `record_spend`) | §2.10, §1.8 |
 | Structs | 8 (2 caps, registry, identity, policy, `SpendEntry`, proof, 1 mock fixture) | §1.4, §2.4 |
 | Events | 16 (5 + 11) | §1.5, §2.5 |
 | Constants | 5 (`MAX_METADATA_LEN`, `DAY_MS`, `MAX_RECIPIENTS`, `MAX_PROOF_VALIDITY_MS`, `MAX_SPEND_ENTRIES`) | §1.2, §2.2 |
-| Abort codes | 26 (7 + 19) | §1.3, §2.3 |
+| Abort codes | 25 (6 + 19) | §1.3, §2.3 |
 
 ### 15.2 Test suite
 
@@ -884,4 +884,4 @@ Nothing constrains who holds either `AdminCap`, how many exist, or whether the `
 
 ---
 
-*Document version 4.3 — aligned with the remediated `remediation/hackenproof-2026` branch at its tip (package rename, `check_and_update` and `check_and_update_with_identity` in place of `evaluate_transfer`, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle settlement model, rolling 24 h ledger, 57 tests verified with `sui 1.85.2-e36218779b8c`). Supersedes rev. 3.3, which described `truslay_contracts` at commit `2309caf`. Prepared for HackenProof Contract No. 23112026/01.*
+*Document version 4.4 — aligned with the remediated `remediation/hackenproof-2026` branch at its tip (package rename, `check_and_update` and `check_and_update_with_identity` in place of `evaluate_transfer`, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle settlement model, rolling 24 h ledger, 57 tests verified with `sui 1.85.2-e36218779b8c`). Supersedes rev. 3.3, which described `truslay_contracts` at commit `2309caf`. Prepared for HackenProof Contract No. 23112026/01.*

@@ -9,24 +9,26 @@ HackenProof Contract No. 23112026/01.
 | Host | Windows x86-64 (Git Bash) |
 | Sui CLI | `sui 1.85.2-e36218779b8c` (official `mainnet-v1.85.2` release binary) |
 | Package | `agent_firewall` (Move 2024, `edition = "2024.beta"`) |
-| Code state | branch `remediation/hackenproof-2026`, at the branch tip (TRSLSCA-1 remediation). The audited baseline is `main` at `3088b55` |
+| Code state | branch `remediation/hackenproof-2026`, at the branch tip (TRSLSCA-1 settlement re-checks, TRSLSCA-2 atomic receipt, TRSLSCA-6 dead-code removal). The audited baseline is `main` at `3088b55` |
 | Framework dependency | `rev = "framework/testnet"`, resolved to `25e8dad32548bef9386a084f45e5ef233817d81b` in `Move.lock` (environment `testnet`) |
 | Result | build: success, **exit 0** · tests: **57 passed, 0 failed**, exit 0 |
 
 **Status: all 57 tests passing — `sui move build` exit 0, `sui move test` exit 0, verified with Sui CLI
 1.85.2 (`sui 1.85.2-e36218779b8c`).**
 
-Source digests of the frozen files:
+Source digests after the TRSLSCA-6 deletion:
 
 ```
-da4eb4d0019903f758ad0de0cbf069cfe116c46f00def9378f345e3b166dc060 *sources/agent_identity.move   (365 lines)
+89cb20ce9a580c8addd992ebcaa2dd14e3f13466cd9261236953aeb67c598db2 *sources/agent_identity.move   (354 lines)
 c26128917330c44dade033bd3381253a73778e2b6243f141c475494754886e77 *sources/spending_policy.move  (801 lines)
 7560c8904b581b74305d2d6d0417cdfdbe48cb50923d682cc06af6f7f245bf88 *sources/mock_usdc.move       (55 lines, test fixture, out of audit scope)
 ```
 
 > This report supersedes the 2026-12-04 run (Sui 1.85.2, `agent_firewall`, 35 tests) and the
 > 2026-11-30 run (Sui 1.84.2, `truslay_contracts`, 23 tests).
-> The code under review is the remediated `agent_firewall` package; `sources/` was not modified by this run.
+> The code under review is the remediated `agent_firewall` package. `sources/agent_identity.move` changed
+> only for the TRSLSCA-6 deletion (unused `governor` field, `governor()` view, `ENotAdmin` constant);
+> `spending_policy.move` and `mock_usdc.move` are unchanged.
 
 ---
 
@@ -47,7 +49,7 @@ INCLUDING DEPENDENCY Sui
 BUILDING agent_firewall
 ```
 
-The build prints **19 linter warnings and no errors**. The per-context `┌─`/`│` frames are collapsed
+The build prints **18 linter warnings and no errors**. The per-context `┌─`/`│` frames are collapsed
 here; the warning type and source location of each finding are listed below.
 
 | Warning | Count | Where | Meaning |
@@ -56,7 +58,6 @@ here; the warning type and source location of each finding are listed below.
 | `WC09001` unused alias | 4 | both modules | `Self` imported but only the type is used. |
 | `WC09002` unused variable | 1 | `spending_policy.move` (`bind_identity`'s `ctx`) | Parameter kept for signature symmetry. |
 | `WC04037` deprecated usage | 1 | `mock_usdc.move` (`coin::create_currency`) | Test fixture; superseded by `coin_registry`. |
-| `WC09011` unused constant | 1 | `agent_identity.move` (`ENotAdmin`) | Left over from the address-based authorization model the `AdminCap` replaced. |
 
 None was fixed: `sources/` is frozen for the audit. They are documented in `SPECIFICATION.md`
 §1.3 and §12 rather than silently removed.

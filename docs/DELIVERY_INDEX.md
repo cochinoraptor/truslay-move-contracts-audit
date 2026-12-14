@@ -4,14 +4,15 @@ Map of the HackenProof Clause 2.3 deliverables to the files that satisfy them, f
 23112026/01.
 
 Code state: the **`agent_firewall`** package (Move 2024) on branch `remediation/hackenproof-2026`;
-git `HEAD` is the tip of that branch (TRSLSCA-1 and TRSLSCA-2 remediation), and the audited baseline is
+git `HEAD` is the tip of that branch (TRSLSCA-1 settlement re-checks, TRSLSCA-2 atomic receipt and
+TRSLSCA-6 dead-code removal), and the audited baseline is
 `main` at `3088b55`. Verified with `sui 1.85.2-e36218779b8c`: build exit 0, 57/57 tests passing.
 
 ## 1. Clause 2.3 requirements
 
 | Clause 2.3 requirement | Repository location | What it contains | Status |
 |---|---|---|---|
-| **Subject materials** — the code under review | `sources/` | `agent_identity.move` (365 lines) and `spending_policy.move` (801 lines); `mock_usdc.move` (55 lines) is a test fixture and **out of audit scope**. SHA-256 digests in §3 | Complete |
+| **Subject materials** — the code under review | `sources/` | `agent_identity.move` (354 lines) and `spending_policy.move` (801 lines); `mock_usdc.move` (55 lines) is a test fixture and **out of audit scope**. SHA-256 digests in §3 | Complete |
 | **Business logic** — what the subject is meant to do | `BUSINESS_LOGIC.md` | User flow, business rules, worked examples, platform integration (shared objects and sponsored gas, Circle USDC settlement, six decimals, human-in-the-loop), and an explicit list of what this version does not do | Complete |
 | **Technical documentation** — how the subject works | `SPECIFICATION.md` | Per-function reference for both modules: purpose, constants, abort codes, structs, events, parameters, pre/post-conditions; the two settlement paths; inter-module calls; state invariants; access-control matrix; capability model; shared objects and sponsored transactions; Circle/PTB settlement; gas; upgradeability; dependency table; worked example; known limitations; verification record | Complete, rev. 4.3 |
 | **Tests** — evidence the subject behaves as documented | `tests/` + `docs/TEST_REPORT.md` | 57 Move unit tests (`spending_policy_tests.move` 42, `agent_identity_tests.move` 14, `mock_usdc_tests.move` 1) and the verbatim run: build exit 0, 57 passed / 0 failed, exit 0, with `sui 1.85.2` | Complete |
@@ -42,7 +43,7 @@ sui move test                # exit 0, 57 passed, 0 failed
 
 | File | SHA-256 |
 |---|---|
-| `sources/agent_identity.move` | `da4eb4d0019903f758ad0de0cbf069cfe116c46f00def9378f345e3b166dc060` |
+| `sources/agent_identity.move` | `89cb20ce9a580c8addd992ebcaa2dd14e3f13466cd9261236953aeb67c598db2` |
 | `sources/spending_policy.move` | `c26128917330c44dade033bd3381253a73778e2b6243f141c475494754886e77` |
 | `sources/mock_usdc.move` (fixture) | `7560c8904b581b74305d2d6d0417cdfdbe48cb50923d682cc06af6f7f245bf88` |
 
@@ -58,8 +59,9 @@ objects, 23 tests) and would have mis-described the code under review. What chan
 - new sections for the **`ApprovalProof`** capability (`generate_approval_proof`,
   `consume_approval_proof`), with the policy/identity checks inside `consume_approval_proof` itself
   (TRSLSCA-1) and the atomic in-PTB receipt model (TRSLSCA-2);
-  **pause/unpause** (admin and owner paths) with the admin-pause latch (TRSLSCA-3)
-  and the fail-closed legacy gate (TRSLSCA-4),
+  **pause/unpause** (admin and owner paths) with the admin-pause latch (TRSLSCA-3),
+  the fail-closed legacy gate (TRSLSCA-4) and the removal of the unused `governor` field,
+  `governor()` view and `ENotAdmin` constant (TRSLSCA-6),
   **`bind_identity`** and **`remove_recipient`**;
 - **shared objects** and **sponsored transactions** documented as first-class design decisions;
 - the **Circle USDC architecture** stated plainly: the contracts generate authorization, they never

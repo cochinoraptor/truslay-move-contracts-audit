@@ -13,8 +13,8 @@ module agent_firewall::agent_identity_tests {
     const RECIPIENT: address = @0xB0B;
 
     // Abort codes mirror the module constants (module-private, so numeric here):
-    //   ENotAdmin=1 EAgentRevoked=2 EMetadataTooLong=3 EInvalidAgent=4 ENotOwner=5
-    //   ERegistryOverflow=6 ENotAuthorized=7
+    //   EAgentRevoked=2 EMetadataTooLong=3 EInvalidAgent=4 ENotOwner=5
+    //   ERegistryOverflow=6 ENotAuthorized=7 (code 1 unused: ENotAdmin removed in TRSLSCA-6)
 
     /// The runner does not execute `init` (DECISIONS.md D9): build the shared
     /// registry and hand the cap to PUBLISHER, then open a tx where PUBLISHER owns it.
@@ -159,7 +159,7 @@ module agent_firewall::agent_identity_tests {
     }
 
     /// PATCHED BEHAVIOUR: penalize now requires the AdminCap, so an address
-    /// argument can no longer be spoofed to impersonate the governor.
+    /// argument can no longer be spoofed to impersonate the admin.
     #[test]
     fun governor_penalizes_via_cap() {
         let mut scenario = test_scenario::begin(PUBLISHER);
