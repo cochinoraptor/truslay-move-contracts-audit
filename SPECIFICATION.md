@@ -279,6 +279,7 @@ public struct SpendingPolicy<phantom T> has key {
     total_spent: u64,
     window_start_ms: u64,
     window_spent: u64,
+    recent_spends: vector<SpendEntry>,
     allowed_recipients: vector<address>,
     whitelist_required: bool,
     paused: bool,
@@ -295,7 +296,8 @@ public struct SpendingPolicy<phantom T> has key {
 | `identity_bound` | `true` once bound. Proof and identity-aware paths fail closed without it. |
 | `max_per_tx`, `max_daily` | Limits in micro-units of `T` (USDC: 6 decimals). `max_per_tx <= max_daily` is validated on every write. |
 | `total_spent` | Lifetime spend (never reset). |
-| `window_start_ms`, `window_spent` | Current 24 h window anchor and spend inside it. |
+| `window_start_ms`, `window_spent` | Start of the trailing 24 h window at the last check, and the spend inside it. |
+| `recent_spends` | One `SpendEntry { at_ms, amount }` per accepted spend inside the rolling window, at most 64. The sum of this vector is the authoritative budget figure. |
 | `allowed_recipients` | Allowlist, `<= 128` entries, duplicate-free. |
 | `whitelist_required` | When true, a recipient outside the list aborts (`ERecipientNotAllowed`). |
 | `paused` | Reversible freeze (D14): no approval is issued while set. |
@@ -390,12 +392,12 @@ Order of checks:
 | 5 | `!paused` | `EPolicyPaused` (5) |
 | 6 | `amount > 0` | `EInvalidAmount` (7) |
 | 7 | `recipient != @0x0` | `EZeroAddress` (8) |
-| 8 | window roll: `now >= window_start_ms + DAY_MS` → `window_start_ms = now`, `window_spent = 0` | — (unchecked add; unreachable overflow, §14.4) |
+| 8 | window roll: drop every `recent_spends` entry outside `(now - 24h, now]`, then set `window_spent` to the sum of the rest and `window_start_ms = now - 24h` | — |
 | 9 | `amount <= max_per_tx` | `EExceedsPerTx` (2) |
 | 10 | `window_spent <= max_daily` then `amount <= max_daily - window_spent` | `EExceedsDaily` (3) |
 | 11 | if `whitelist_required`: `allowed_recipients.contains(&recipient)` | `ERecipientNotAllowed` (4) |
 
-On success: `window_spent += amount`, `total_spent += amount`, `SpendApproved` emitted. The budget is debited **before** the coin moves in the PTB; an abort anywhere later in the PTB reverts the debit too.
+On success: the spend is appended to `recent_spends`, `window_spent += amount`, `total_spent += amount`, `SpendApproved` emitted. The budget is debited **before** the coin moves in the PTB; an abort anywhere later in the PTB reverts the debit too.
 
 ### 2.9 Settlement path 2 — the `ApprovalProof` lifecycle
 
@@ -512,7 +514,7 @@ Properties of every reachable state, established by reading the code and exercis
 
 | ID | Invariant | Why |
 |---|---|---|
-| **INV-1** | `window_spent <= max_daily` for every live policy. | The only writes are `0` (roll), `+ amount` guarded by `amount <= max_daily - window_spent`, and `set_limits`, which can lower `max_daily` below the current spend — that state is caught by the `window_spent <= max_daily` assertion before any further debit. |
+| **INV-1** | `window_spent <= max_daily` for every live policy, and `window_spent` equals the sum of `recent_spends`. | `roll_window` sets `window_spent` to the exact in-window sum, `+ amount` is guarded by `amount <= max_daily - window_spent`, and `set_limits` can lower `max_daily` below the current spend — that state is caught by the `window_spent <= max_daily` assertion before any further debit. |
 | **INV-2** | Every `SpendApproved.amount <= max_per_tx` **at the time of the event**. | `max_per_tx` is written only by `create_policy` and `set_limits`, both of which validate `max_per_tx > 0` and `max_per_tx <= max_daily`; the amount assertion precedes the charge. |
 | **INV-3** | `max_per_tx <= max_daily` after every configuration call. | Both writers assert it. |
 | **INV-4** | `allowed_recipients` is duplicate-free and has at most `MAX_RECIPIENTS` entries. | `add_recipient` returns early on `contains`, and asserts the length before pushing; only `remove_recipient` shrinks it. |
@@ -819,8 +821,8 @@ This version stores no API-key hash: identity is `owner` + `agent` addresses onl
 
 ### 14.4 Time and arithmetic edges
 
-- The window restarts at `now` on the first check after expiry, rather than advancing by whole windows, so two full budgets can be spent minutes apart across a boundary.
-- `window_start_ms + DAY_MS` and `now + validity_ms` are unchecked `u64` additions; both overflow only after ~584 million years of clock time.
+- The daily limit is a strict rolling 24 h window: every spend counts for 24 h and then stops counting, so no set of spends less than 24 h apart can exceed `max_daily`.
+- `now + validity_ms` is an unchecked `u64` addition; it overflows only after ~584 million years of clock time.
 - `validity_ms = 0` produces a proof that is already expired at settlement, burning its budget.
 - `set_limits` can lower `max_daily` below the current `window_spent`; the policy then cannot spend until the window rolls. That is a fail-closed state, not a bypass, but it is a configuration footgun.
 

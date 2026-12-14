@@ -29,7 +29,8 @@
 /// * `revoked` is a one-way latch. It is never cleared, and `set_limits` /
 ///   `unpause_policy` refuse to run on a revoked policy, so a kill switch cannot
 ///   be undone by reconfiguring limits.
-/// * `window_spent` never exceeds `max_daily`, so all budget math is
+/// * `window_spent` is the sum of every spend still inside the trailing 24h
+///   window and never exceeds `max_daily`, so all budget math is
 ///   subtraction-based and cannot overflow.
 /// * `clock` is the native Sui Clock, so the daily window cannot be manipulated
 ///   by the transaction.
@@ -49,6 +50,10 @@ module agent_firewall::spending_policy {
     /// The agent used to pick any `validity_ms`, so a proof could outlive the
     /// policy's kill switch. A short TTL bounds that exposure.
     const MAX_PROOF_VALIDITY_MS: u64 = 300_000;
+    /// TRSLSCA-8: hard cap on the rolling-window ledger. When the cap is hit,
+    /// `record_spend` merges the two front entries, so the ledger stays bounded
+    /// and the merge is conservative: a spend can expire later, never earlier.
+    const MAX_SPEND_ENTRIES: u64 = 64;
 
     // ---------- Errors ----------
     /// Caller is not the policy's agent.
@@ -91,8 +96,17 @@ module agent_firewall::spending_policy {
     const EPausedByAdmin: u64 = 19;
 
     /// Governance capability: minted in `init` to the publisher.
+    /// TRSLSCA-6: `store` only lets generic code move the cap (`public_transfer`).
+    /// Authority is possession of this object, not `store`. Keep it on a
+    /// multi-sig or custody address in production.
     public struct AdminCap has key, store {
         id: UID,
+    }
+
+    /// One accepted spend inside the rolling 24h window (TRSLSCA-8).
+    public struct SpendEntry has store, drop {
+        at_ms: u64,
+        amount: u64,
     }
 
     /// Spending policy of one agent. Shared and auditable by anyone; mutable only
@@ -113,9 +127,15 @@ module agent_firewall::spending_policy {
         max_daily: u64,
         /// Lifetime spend.
         total_spent: u64,
-        /// Current window start (ms since epoch) and spend inside it.
+        /// Start of the trailing 24h window at the last evaluation (ms since
+        /// epoch; 0 while the clock is younger than one day).
         window_start_ms: u64,
+        /// Cached sum of every spend inside `(now - 24h, now]`. Kept equal to the
+        /// sum of `recent_spends`, so views and events keep their meaning.
         window_spent: u64,
+        /// Timestamp and amount of every spend inside the rolling window.
+        /// TRSLSCA-8: the budget is this exact sum, not a counter that resets.
+        recent_spends: vector<SpendEntry>,
         /// On-chain allowlist.
         allowed_recipients: vector<address>,
         /// When true, a recipient outside the allowlist aborts.
@@ -259,6 +279,7 @@ module agent_firewall::spending_policy {
         assert!(max_per_tx > 0, EExceedsPerTx);
         assert!(max_per_tx <= max_daily, EExceedsDaily);
 
+        let now = clock.timestamp_ms();
         let policy = SpendingPolicy<T> {
             id: object::new(ctx),
             owner: ctx.sender(),
@@ -268,8 +289,9 @@ module agent_firewall::spending_policy {
             max_per_tx,
             max_daily,
             total_spent: 0,
-            window_start_ms: clock.timestamp_ms(),
+            window_start_ms: if (now > DAY_MS) now - DAY_MS else 0,
             window_spent: 0,
+            recent_spends: vector[],
             allowed_recipients: vector[],
             whitelist_required,
             paused: false,
@@ -621,26 +643,53 @@ module agent_firewall::spending_policy {
 
     // ---------- Internal validation ----------
 
-    /// TRSLSCA-8: rolling window. A fixed window let an agent spend
-    /// `max_daily` just before the boundary and again just after it (2x in
-    /// 24h). When a window ends, the spend that still falls inside the last
-    /// 24 hours is prorated into the new window, so the boundary no longer
-    /// doubles the budget. A window that ended more than a day ago carries
-    /// nothing.
+    /// TRSLSCA-8: strict rolling 24h window.
+    ///
+    /// Every accepted spend is stored with its timestamp. The budget is the sum
+    /// of the spends whose timestamp is inside `(now - 24h, now]`, and entries
+    /// that leave that range are dropped. A spend therefore counts for a full
+    /// 24 hours after it happens, so no group of spends less than 24 hours apart
+    /// can exceed `max_daily`, wherever the old fixed-window boundary fell.
+    ///
+    /// This closes the `t = DAY - 1 ms` / `t = 2 * DAY - 2 s` bypass: the old
+    /// prorated carry rounded down to zero there and released the whole budget.
     fun roll_window<T>(policy: &mut SpendingPolicy<T>, now: u64) {
-        let start = policy.window_start_ms;
-        if (now < start + DAY_MS) return;
-        if (now >= start + 2 * DAY_MS) {
-            policy.window_start_ms = now;
-            policy.window_spent = 0;
-            return
+        let mut i = 0;
+        let mut rolling = 0u64;
+        while (i < policy.recent_spends.length()) {
+            let at_ms = policy.recent_spends[i].at_ms;
+            // `now < at_ms` cannot happen with Sui's Clock. Count such an entry
+            // anyway, so a clock anomaly fails closed instead of freeing budget.
+            let in_window = at_ms > now || now - at_ms < DAY_MS;
+            if (in_window) {
+                rolling = rolling + policy.recent_spends[i].amount;
+                i = i + 1;
+            } else {
+                policy.recent_spends.remove(i);
+            }
         };
-        // Time left in the old window that is still inside [now - 24h, now).
-        let overlap = DAY_MS - (now - (start + DAY_MS));
-        // Bounded by max_daily * DAY_MS; real daily caps stay far below u64 max.
-        let carry = (policy.window_spent * overlap) / DAY_MS;
-        policy.window_start_ms = start + DAY_MS;
-        policy.window_spent = carry;
+        policy.window_spent = rolling;
+        policy.window_start_ms = if (now > DAY_MS) now - DAY_MS else 0;
+    }
+
+    /// TRSLSCA-8: appends a spend to the rolling ledger and keeps it bounded.
+    /// At `MAX_SPEND_ENTRIES` the two front entries merge into one that keeps
+    /// the NEWER timestamp, so the merged amount counts at least as long as its
+    /// parts. That over-counts, never under-counts: the merge may deny a spend,
+    /// it can never allow one that the exact ledger denies.
+    fun record_spend<T>(policy: &mut SpendingPolicy<T>, now: u64, amount: u64) {
+        policy.recent_spends.push_back(SpendEntry { at_ms: now, amount });
+        if (policy.recent_spends.length() > MAX_SPEND_ENTRIES) {
+            let SpendEntry { at_ms: first_at, amount: first_amount } =
+                policy.recent_spends.remove(0);
+            let SpendEntry { at_ms: second_at, amount: second_amount } =
+                policy.recent_spends.remove(0);
+            let at_ms = if (first_at > second_at) first_at else second_at;
+            policy.recent_spends.insert(SpendEntry {
+                at_ms,
+                amount: first_amount + second_amount,
+            }, 0);
+        }
     }
 
     /// Shared control flow for both settlement paths. Order matters: cheap state
@@ -678,6 +727,9 @@ module agent_firewall::spending_policy {
             policy.total_spent <= 0xFFFF_FFFF_FFFF_FFFF - amount,
             ESpendOverflow,
         );
+        // TRSLSCA-8: record the spend with its timestamp; `window_spent` after
+        // `roll_window` is the exact in-window sum, so adding keeps it exact.
+        record_spend(policy, now, amount);
         policy.window_spent = policy.window_spent + amount;
         policy.total_spent = policy.total_spent + amount;
 
@@ -745,6 +797,8 @@ module agent_firewall::spending_policy {
 
     /// Seeds the two running totals. Production paths can only grow
     /// `total_spent`, so they cannot reach the TRSLSCA-7 guard in a test.
+    /// Note: the rolling ledger is authoritative for `window_spent`, so the next
+    /// `roll_window` recomputes it from `recent_spends`.
     #[test_only]
     public fun set_totals_for_testing<T>(
         policy: &mut SpendingPolicy<T>,

@@ -44,11 +44,13 @@ module agent_firewall::agent_identity {
 
     /// Governance capability: minted once, in `init`, to the publisher.
     ///
-    /// TRSLSCA-6: `store` is kept because `init` must transfer the cap and the
-    /// test harness moves it between transactions. Transferability is therefore
-    /// a governance decision, not a code restriction: the cap lives on the
-    /// publisher (production: a multi-sig or a custody address), and every
-    /// privileged path requires this object, never a caller-supplied address.
+    /// TRSLSCA-6: `store` is NOT needed to hand the cap out of `init`.
+    /// `transfer::transfer` accepts a `key`-only object; only `public_transfer`
+    /// (generic code, the test harness, custody tooling) needs `key + store`.
+    /// `store` is kept for that composition, and it grants no authority:
+    /// authority is possession of this object. Every privileged path takes
+    /// `&AdminCap`, never a caller-supplied address. Keep the cap on a multi-sig
+    /// or custody address in production.
     public struct AdminCap has key, store {
         id: UID,
     }

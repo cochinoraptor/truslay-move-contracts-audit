@@ -856,6 +856,91 @@ module agent_firewall::spending_policy_tests {
         scenario.end();
     }
 
+    // ===== Regression: TRSLSCA-8 prorated-carry bypass =====
+
+    /// REGRESSION TRSLSCA-8: the prorated-carry bypass. Spend the full daily cap
+    /// at `t = DAY - 1 ms`, then try the full cap again at `t = 2 * DAY - 2 s`.
+    /// The old carry rounded down to 0 there, so it allowed 2x `max_daily` inside
+    /// one rolling 24h. The first spend is still inside `(now - 24h, now]`, so the
+    /// rolling ledger must abort the second spend.
+    #[test]
+    #[expected_failure(abort_code = 3, location = agent_firewall::spending_policy)]
+    fun window_prorated_carry_bypass_aborts() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 1000, 1000, false);
+        {
+            let mut clock = clock::create_for_testing(scenario.ctx());
+            clock::set_for_testing(&mut clock, MS_PER_DAY - 1);
+            scenario.next_tx(AGENT);
+            {
+                let mut policy = take_policy(&scenario);
+                spending_policy::check_and_update(
+                    &mut policy, 1000, RECIPIENT, &clock, scenario.ctx(),
+                );
+                test_scenario::return_shared(policy);
+            };
+            // 2 s before the second day: 1999 ms after the first spend, well
+            // inside 24h. The old prorated carry was 0 at this instant.
+            clock::set_for_testing(&mut clock, 2 * MS_PER_DAY - 2_000);
+            scenario.next_tx(AGENT);
+            {
+                let mut policy = take_policy(&scenario);
+                spending_policy::check_and_update(
+                    &mut policy, 1000, RECIPIENT, &clock, scenario.ctx(),
+                );
+                test_scenario::return_shared(policy);
+            };
+            clock::destroy_for_testing(clock);
+        };
+        scenario.end();
+    }
+
+    // ===== Regression: TRSLSCA-1 checked consume =====
+
+    /// REGRESSION TRSLSCA-1: a proof issued before the identity kill switch is
+    /// useless at settlement when the settler calls
+    /// `consume_approval_proof_checked`. The policy itself is still live; the
+    /// revoked identity aborts the hand-off on-chain.
+    #[test]
+    #[expected_failure(abort_code = 2, location = agent_firewall::agent_identity)]
+    fun checked_consume_blocked_after_identity_revoke() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        let _agent_id = setup_bound(&mut scenario, 100, 1000);
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            let identity: AgentIdentity = scenario.take_shared();
+            let clock = clock::create_for_testing(scenario.ctx());
+            let proof = spending_policy::generate_approval_proof<SUI>(
+                &mut policy, &identity, 40, RECIPIENT, 60_000, &clock, scenario.ctx(),
+            );
+            // Hand the proof to the settler before the kill switch trips.
+            spending_policy::transfer_approval_proof(proof, ADMIN);
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(identity);
+            test_scenario::return_shared(policy);
+        };
+        scenario.next_tx(ADMIN);
+        {
+            let admin = take_identity_admin(&mut scenario);
+            let proof: ApprovalProof = scenario.take_from_sender();
+            let policy: SpendingPolicy<SUI> = scenario.take_shared();
+            let mut identity: AgentIdentity = scenario.take_shared();
+            let clock = clock::create_for_testing(scenario.ctx());
+            // The kill switch trips after the proof was issued and handed over.
+            agent_identity::revoke_agent(&admin, &mut identity, &clock);
+            spending_policy::consume_approval_proof_checked<SUI>(
+                &policy, &identity, proof, &clock,
+            );
+            // Unreachable: the call above aborts. Kept so the values are consumed.
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(identity);
+            test_scenario::return_shared(policy);
+            sui::transfer::public_transfer(admin, ADMIN);
+        };
+        scenario.end();
+    }
+
     // ===== Regression: TRSLSCA-9 bind_identity =====
 
     /// REGRESSION TRSLSCA-9: a policy owner cannot bind an identity that another

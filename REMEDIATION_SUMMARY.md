@@ -4,8 +4,8 @@ Branch: `remediation/hackenproof-2026`
 Base commit: `3088b55` (frozen state that was audited)
 Scope: Truslay Move contracts (`agent_firewall`)
 
-All 10 findings are addressed. The test suite has 35 tests, and all 35 pass on every
-commit of the branch.
+All 10 findings are addressed. The test suite has 51 tests, and all 51 pass on the
+branch head.
 
 ## Fixes
 
@@ -16,9 +16,9 @@ commit of the branch.
 | TRSLSCA-3 | Low | New `paused_by_admin` flag. `unpause_policy_as_owner` aborts with `EPausedByAdmin` when the admin set the pause. `pause_policy_as_owner` also aborts with `EPausedByAdmin`, because re-pausing used to overwrite the flag with `false` and let the owner lift an admin pause. Only the admin cap clears it. | `bd0f52e`, fix in `fix(hackenproof): TRSLSCA-3 - Prevent owner from bypassing admin pause` |
 | TRSLSCA-4 | Low | `check_and_update` fails closed (`EIdentityRequired`) once a policy is bound to an identity. Callers must use `check_and_update_with_identity`, which enforces the kill switch. | `35236d4` |
 | TRSLSCA-5 | None | `record_action` takes `&TxContext` and aborts with `ENotAuthorized` unless the sender is the identity owner or its agent. | `e5273a5` |
-| TRSLSCA-6 | None | Governance design documented on `AdminCap` and `governor`. `store` stays, because `init` must transfer the cap and the test harness moves it between transactions. The `governor` field is not an authorization source. | `d7592c1` |
+| TRSLSCA-6 | None | Governance design documented on `AdminCap` and `governor`. `transfer::transfer` accepts a `key`-only object, so `store` is not needed to hand the cap out of `init`. `store` is kept so `public_transfer` (generic code, the test harness, custody tooling) can move the cap. Authority is possession of the object, never `store`. The `governor` field is not an authorization source. | `d7592c1` |
 | TRSLSCA-7 | None | `validate_and_debit` checks `total_spent <= u64::MAX - amount` and aborts with `ESpendOverflow`. | `18a557c` |
-| TRSLSCA-8 | None | `roll_window` replaces the fixed 24h reset. Spend from the old window that still falls inside the last 24h is prorated into the new window, so the boundary can no longer double the daily budget. | `baa01d8` |
+| TRSLSCA-8 | None | `roll_window` replaces the fixed 24h reset. Every accepted spend is stored with its timestamp, and the budget is the sum of the spends inside `(now - 24h, now]`. A spend counts for a full 24h, so no set of spends less than 24h apart can exceed `max_daily`. | `baa01d8` |
 | TRSLSCA-9 | None | `bind_identity` requires `identity.owner == policy.owner` (`EIdentityOwnerMismatch`) and refuses to bind a second, different identity (`EAlreadyBound`). | `94785ba` |
 | TRSLSCA-10 | None | `mock_usdc::init` freezes `CoinMetadata` and `TreasuryCap` instead of transferring them, so no key can mint more of the mock. | `3c67b1a` |
 
@@ -37,23 +37,32 @@ commit of the branch.
 - TRSLSCA-1 is reduced, not removed: a proof lives at most 5 minutes. Full
   protection needs the settlement service to call `consume_approval_proof_checked`
   (policy and identity supplied) instead of `consume_approval_proof`.
-- TRSLSCA-8 uses a prorated carry. The carry is conservative: it can deny a spend
-  near a boundary, but it never allows more than `max_daily` in 24h.
-- TRSLSCA-6 is a documentation fix. Restricting `AdminCap` transfer would break
-  `init` and the test harness; the design instead says the cap belongs on a
-  multi-sig or custody address in production.
+- TRSLSCA-8 uses a rolling ledger, not a prorated carry. The budget is the sum of
+  every spend whose timestamp is inside `(now - 24h, now]`, and a spend stops
+  counting exactly 24h after it happens. Enforced limit: no set of spends less
+  than 24h apart can exceed `max_daily`. The ledger holds at most 64 entries
+  (`MAX_SPEND_ENTRIES`). At that cap the two front entries merge into one with the
+  newer timestamp, so the merged amount counts at least as long as its parts.
+  That merge is conservative: it can deny a spend, it can never allow one that
+  the exact ledger denies.
+- TRSLSCA-6 is a documentation fix. `AdminCap` keeps `store` because the harness
+  and custody tooling use `public_transfer`; `init` itself could use
+  `transfer::transfer` on a `key`-only cap. The cap belongs on a multi-sig or
+  custody address in production.
 
 ## Final test result
 
-`sui move test` → `Test result: OK. Total tests: 49; passed: 49; failed: 0`
+`sui move test` → `Test result: OK. Total tests: 51; passed: 51; failed: 0`
 
 Regression tests: `owner_cannot_overwrite_admin_pause`, `owner_cannot_lift_admin_pause`
-(TRSLSCA-3), `proof_validity_above_cap_aborts`, `proof_validity_zero_aborts`
-(TRSLSCA-1), `transfer_approval_proof_moves_object` (TRSLSCA-2),
+(TRSLSCA-3), `proof_validity_above_cap_aborts`, `proof_validity_zero_aborts`,
+`checked_consume_blocked_after_identity_revoke` (TRSLSCA-1),
+`transfer_approval_proof_moves_object` (TRSLSCA-2),
 `record_action_rejects_stranger`, `record_action_allows_agent` (TRSLSCA-5),
 `check_and_update_rejects_bound_policy` (TRSLSCA-4), `spend_overflow_aborts`
 (TRSLSCA-7), `window_boundary_does_not_double_budget`,
-`window_reopens_after_two_days` (TRSLSCA-8), `bind_identity_rejects_foreign_owner`,
+`window_prorated_carry_bypass_aborts`, `window_reopens_after_two_days`
+(TRSLSCA-8), `bind_identity_rejects_foreign_owner`,
 `bind_identity_rejects_second_identity` (TRSLSCA-9),
 `init_freezes_metadata_and_treasury` (TRSLSCA-10).
 
