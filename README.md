@@ -17,7 +17,8 @@ documentation — exists to support the review.
 
 **Code state:** the `agent_firewall` package on branch `pre-mainnet/hackenproof-notes`, built from
 tag `v1.0.0-audited` (`b51150c`). **This branch is post-audit hardening and is not part of the
-audited tag**: it adds the HackenProof pre-mainnet note 2 allowlist re-check at consume. The frozen
+audited tag**: it carries the HackenProof pre-mainnet notes 1–4 (time-bucketed ledger, allowlist
+re-check at consume, `owner`-immutability rationale, `AdminCap` custody runbook). The frozen
 state that was audited is `main` at
 `3088b55ac794ddb4ab9c0c930f54b16e7f2a8590`. SHA-256 digests:
 
@@ -90,6 +91,7 @@ same dependency tree on any machine even though `Move.toml` names the `framework
 │   └── LAYER7_ANCHORING.md   # how these modules feed the Layer 7 ledger-root anchor
 ├── SPECIFICATION.md          # full technical specification, function by function
 ├── BUSINESS_LOGIC.md         # plain-language behaviour and platform context
+├── OPERATIONS.md             # key custody: AdminCap in a multisig, rotation, incident checklist
 ├── DELIVERY_CHECKLIST.md     # delivery and verification checklist
 ├── REMEDIATION_SUMMARY.md    # the 10 HackenProof findings and their fixes
 └── AUDIT_FINDINGS_INTERNAL.md # client's own findings register (not part of the submission)
@@ -105,6 +107,8 @@ same dependency tree on any machine even though `Move.toml` names the `framework
 - Edge-case coverage and the reasons for each documented gap:
   [`docs/COVERAGE_MATRIX.md`](docs/COVERAGE_MATRIX.md).
 - Findings and fixes: [`REMEDIATION_SUMMARY.md`](REMEDIATION_SUMMARY.md).
+- Key custody and incident handling: [`OPERATIONS.md`](OPERATIONS.md). In production the `AdminCap`
+  must be held in a 3-of-5 multisig, never by one key.
 
 ## Known limitations
 
@@ -119,7 +123,12 @@ Stated in full in `SPECIFICATION.md` §14. The four that matter most to an integ
    self-reported.
 4. The global `AdminCap` is a centralized control point. In production, this capability will be held
    by a multisig or governance object to mitigate the risk of a single point of failure, as
-   recommended by HackenProof.
+   recommended by HackenProof. The rules — 3-of-5, hardware keys, rotation, fallback owner path — are
+   in [`OPERATIONS.md`](OPERATIONS.md).
+
+`policy.owner` is immutable: there is no `set_owner`. Operator rotation is done by creating a new
+policy. This keeps the owner-gated pause path (`pause_policy_as_owner`) reliable, and it aligns with
+the Q2 2027 RBAC roadmap.
 
 The daily limit is a **rolling** 24 h window, not a fixed one. Every spend counts for exactly 24 h
 from its own timestamp and then stops counting; there is no reset point. This is TRSLSCA-8 option 2

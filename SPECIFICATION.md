@@ -6,7 +6,7 @@
 **Contract reference:** HackenProof Contract No. 23112026/01
 **Client:** Luis Guillermo Sanchez Jaramillo (Truslay, Colombia)
 **Auditor:** hProof OÜ (Estonia), rep. Dmytro Matviiv
-**Verified state:** branch `pre-mainnet/hackenproof-notes`, built from tag `v1.0.0-audited` (`b51150c`). **This branch is post-audit hardening and is not part of the audited tag**: it adds the HackenProof pre-mainnet note 2 allowlist re-check at consume. Build exit 0 and 61/61 tests passing with `sui 1.85.2-e36218779b8c`. The frozen state that was audited is `main` at `3088b55`. This document supersedes revision 3.3, which described the previous `truslay_contracts` source (`evaluate_transfer`, owned objects, 23 tests).
+**Verified state:** branch `pre-mainnet/hackenproof-notes`, built from tag `v1.0.0-audited` (`b51150c`). **This branch is post-audit hardening and is not part of the audited tag**: it carries the HackenProof pre-mainnet notes 1–4 — the time-bucketed 24 h ledger, the allowlist re-check at consume, the `owner`-immutability rationale and the `AdminCap` custody runbook (`OPERATIONS.md`). Build exit 0 and 61/61 tests passing with `sui 1.85.2-e36218779b8c`. The frozen state that was audited is `main` at `3088b55`. This document supersedes revision 3.3, which described the previous `truslay_contracts` source (`evaluate_transfer`, owned objects, 23 tests).
 
 ---
 
@@ -849,7 +849,15 @@ Nothing constrains who holds either `AdminCap`, how many exist, or whether the `
 
 The global `AdminCap` is a centralized control point. In production, this capability will be held by a multisig or governance object to mitigate the risk of a single point of failure, as recommended by HackenProof. TRSLSCA-6 removed the unused `governor` field, the `governor()` view and the `ENotAdmin` constant, so possession of the cap is the only authority and no address field is written and never read.
 
-### 14.7 No event assertions in tests
+### 14.7 Design decision: `policy.owner` is immutable
+
+`create_policy` writes `owner` once and no function rewrites it. There is no `set_owner`. `owner` authenticates the two owner paths (`pause_policy_as_owner`, `unpause_policy_as_owner`) and must equal the identity's `owner` for `bind_identity`.
+
+> **Design Decision:** `policy.owner` is strictly immutable to guarantee the integrity of the kill switch. Operator rotation is achieved by creating a new policy. This aligns with our Q2 2027 RBAC roadmap.
+
+Rationale: an owner field that anyone can rewrite is a path to take over the pause switch. Because the policy is shared and authorization is field-based, a `set_owner` would turn one compromised operator key into permanent control of the policy. Rotation is therefore a create-and-bind operation: create the new policy with the new owner, bind the identity to it (only while the old policy is not yet holding the identity — binding is one-way per policy), then `revoke` the old policy. The record of the old policy stays on-chain. A named-role model (several operators, role separation, delegated pause) is planned for Q2 2027; until then, custody of the keys is the control (`OPERATIONS.md`).
+
+### 14.8 No event assertions in tests
 
 `sui::test_scenario` exposes no event store to Move unit tests, so the 17 event types are verified by source inspection, not by assertion (§15.3).
 
@@ -887,4 +895,4 @@ The global `AdminCap` is a centralized control point. In production, this capabi
 
 ---
 
-*Document version 4.9 — describes branch `pre-mainnet/hackenproof-notes` (post-audit hardening, not part of tag `v1.0.0-audited`), aligned with the remediated `remediation/hackenproof-2026` branch at its tip (package rename, `check_and_update` and `check_and_update_with_identity` in place of `evaluate_transfer`, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle settlement model, rolling 24 h ledger with time buckets (note 1), the note 2 allowlist re-check at consume, 61 tests verified with `sui 1.85.2-e36218779b8c`). Supersedes rev. 3.3, which described `truslay_contracts` at commit `2309caf`. Prepared for HackenProof Contract No. 23112026/01.*
+*Document version 5.0 — describes branch `pre-mainnet/hackenproof-notes` (post-audit hardening, not part of tag `v1.0.0-audited`), aligned with the remediated `remediation/hackenproof-2026` branch at its tip (package rename, `check_and_update` and `check_and_update_with_identity` in place of `evaluate_transfer`, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle settlement model, rolling 24 h ledger with time buckets (note 1), the note 2 allowlist re-check at consume, the note 3 `owner`-immutability decision (§14.7) and the note 4 custody runbook (`OPERATIONS.md`), 61 tests verified with `sui 1.85.2-e36218779b8c`). Supersedes rev. 3.3, which described `truslay_contracts` at commit `2309caf`. Prepared for HackenProof Contract No. 23112026/01.*

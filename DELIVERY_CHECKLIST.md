@@ -9,10 +9,11 @@
 **This branch is post-audit hardening and is not part of the audited tag**: it adds the HackenProof
 pre-mainnet note 2 allowlist re-check at consume. The frozen state that was audited is `main` at
 `3088b55ac794ddb4ab9c0c930f54b16e7f2a8590`.
-**Documentation revision:** 4.9 — aligned with the remediated code (package rename, two authorization
+**Documentation revision:** 5.0 — aligned with the remediated code (package rename, two authorization
 paths, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause,
 `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle settlement
-model, time-bucketed 24 h ledger (note 1), the note 2 allowlist re-check at consume, 61 tests).
+model, time-bucketed 24 h ledger (note 1), the note 2 allowlist re-check at consume, the note 3
+`owner`-immutability decision and the note 4 custody runbook in `OPERATIONS.md`, 61 tests).
 
 **Status:** all 61 tests passing — `sui move build` exit 0, `sui move test` exit 0, verified with Sui
 CLI 1.85.2 (`sui 1.85.2-e36218779b8c`).
@@ -27,7 +28,7 @@ CLI 1.85.2 (`sui 1.85.2-e36218779b8c`).
 - [x] **`Move.toml` with dependencies** — `name = "agent_firewall"`, `edition = "2024.beta"`,
       `license = "BSL-1.1"`, single `Sui` framework dependency (`rev = "framework/testnet"`), address
       `agent_firewall = "0x0"` (unpublished).
-- [x] **`SPECIFICATION.md` complete (rev. 4.8)** — purpose, constants, abort codes, structs with
+- [x] **`SPECIFICATION.md` complete (rev. 5.0)** — purpose, constants, abort codes, structs with
       abilities, events with fields, every public function with parameters/pre-/post-conditions, the
       two settlement paths, the `ApprovalProof` lifecycle including the atomic in-PTB receipt and the policy/identity re-checks,
       pause/revoke paths, `bind_identity`, `remove_recipient`, inter-module calls, state invariants,
@@ -38,7 +39,7 @@ CLI 1.85.2 (`sui 1.85.2-e36218779b8c`).
       `tests/agent_identity_tests.move` (16 tests) and `tests/mock_usdc_tests.move` (1 test),
       **61 in total**, written against `sui::test_scenario` + `#[test_only]` clock helpers;
       **61 passed, 0 failed** with `sui 1.85.2-e36218779b8c` (§3.2, `docs/TEST_REPORT.md`).
-- [x] **`BUSINESS_LOGIC.md` in plain language (rev. 2.1)** — user flow, business rules, three worked
+- [x] **`BUSINESS_LOGIC.md` in plain language (rev. 2.9)** — user flow, business rules, three worked
       examples, SDK/settlement integration, platform context (shared objects and sponsored gas, Circle
       USDC with six decimals, human-in-the-loop), and an explicit list of what this version does not do.
 - [x] **No secrets or hardcoded credentials** — no keys, tokens, mnemonics, endpoints or private RPC
@@ -68,9 +69,10 @@ CLI 1.85.2 (`sui 1.85.2-e36218779b8c`).
 | `tests/agent_identity_tests.move` | Identity unit tests (16) | supporting evidence |
 | `tests/spending_policy_tests.move` | Policy unit tests (44, incl. remediation and boundary cases) | supporting evidence |
 | `tests/mock_usdc_tests.move` | Freeze test for the mock currency (1) | supporting evidence |
-| `SPECIFICATION.md` | Technical specification | rev. 4.7 |
-| `BUSINESS_LOGIC.md` | Plain-language behaviour | rev. 2.6 |
-| `DELIVERY_CHECKLIST.md` | This document | rev. 4.7 |
+| `SPECIFICATION.md` | Technical specification | rev. 5.0 |
+| `BUSINESS_LOGIC.md` | Plain-language behaviour | rev. 2.9 |
+| `OPERATIONS.md` | Key custody: `AdminCap` in a 3-of-5 multisig, rotation, incident checklist | new |
+| `DELIVERY_CHECKLIST.md` | This document | rev. 5.0 |
 | `REMEDIATION_SUMMARY.md` | The 10 HackenProof findings and their fixes | current |
 | `AUDIT_FINDINGS_INTERNAL.md` | Internal findings/status register, **not submitted** | rev. 2.1 |
 | `README.md` | Entry point: scope, digests, commands, layout | updated |
@@ -266,6 +268,21 @@ matches the consume. No new abort code, no renumbering. Test count 59 → 60 (43
 lines with SHA-256 `7dd95af9…21fa245`. Updated `SPECIFICATION.md`, `README.md`, `BUSINESS_LOGIC.md`,
 `docs/COVERAGE_MATRIX.md`, `docs/DELIVERY_INDEX.md`, `docs/TEST_REPORT.md` and this checklist.
 
+### 6.11 HackenProof pre-mainnet notes 3 and 4 (2026-12-14, branch `pre-mainnet/hackenproof-notes`)
+
+**Not part of the audited tag `v1.0.0-audited`. No `.move` file changed.**
+
+- **Note 3 (design decision, documentation only):** `SPECIFICATION.md` §14.7 and `BUSINESS_LOGIC.md`
+  state that `policy.owner` is strictly immutable, to guarantee the integrity of the kill switch, and
+  that operator rotation is done by creating a new policy. Both cite the Q2 2027 RBAC roadmap. No
+  `set_owner` was added.
+- **Note 4 (custody, documentation only):** new root file `OPERATIONS.md` states that in production the
+  `AdminCap` MUST be held in a multisig (for example a Gnosis Safe), with guidelines: 3-of-5
+  threshold, hardware key storage, key rotation, the owner pause path as fallback, `UpgradeCap`
+  custody, and an incident checklist.
+- Updated `README.md`, `SPECIFICATION.md` (rev. 5.0), `BUSINESS_LOGIC.md` (rev. 2.9),
+  `docs/DELIVERY_INDEX.md` and this checklist. Test count stays 61; digests and line counts unchanged.
+
 ### 6.8 TRSLSCA-10 verification (2026-12-14)
 
 No code change. `mock_usdc` already implements the report's second option: `init` freezes
@@ -298,5 +315,5 @@ remediation, 16 hours for the remediation check.
 
 ---
 
-*Document version 4.9 — describes branch `pre-mainnet/hackenproof-notes` (post-audit hardening, not part of tag `v1.0.0-audited`), aligned with the remediated `agent_firewall` package (61 tests, `sui 1.85.2`).
+*Document version 5.0 — describes branch `pre-mainnet/hackenproof-notes` (post-audit hardening, not part of tag `v1.0.0-audited`), aligned with the remediated `agent_firewall` package (61 tests, `sui 1.85.2`).
 Revision 1.4 described `truslay_contracts` at `2309caf` with 23 tests.*

@@ -112,6 +112,12 @@ Only the admin cap can clear an admin pause; the owner path aborts with `EPaused
 | **Amounts** | Whole numbers of the smallest unit of USDC (one USDC = 1,000,000 units). Rounding happens before the request reaches the contract. |
 | **Public record** | Registration, revocation, policy creation, allowlist changes, approvals and proof issuance are all public events, readable by anyone. No amounts, balances or payees are secret. |
 
+**Owner immutability:** the policy owner is written when the policy is created and cannot be changed. There is no `set_owner`.
+
+> **Design Decision:** `policy.owner` is strictly immutable to guarantee the integrity of the kill switch. Operator rotation is achieved by creating a new policy. This aligns with our Q2 2027 RBAC roadmap.
+
+The owner holds the pause and resume path (`pause_policy_as_owner`, `unpause_policy_as_owner`) without the admin capability, so an owner field that could be rewritten would be a way to take over the stop switch. To rotate an operator, create a new policy with the new owner, bind the identity to it, and revoke the old policy. The old policy stays on-chain as a record. Named roles and role separation are planned for Q2 2027. Until then, key custody is the control; see [`OPERATIONS.md`](OPERATIONS.md).
+
 **Window type:** the daily budget uses a rolling 24-hour window. Every payment counts for 24 hours from its own timestamp and then stops counting. There is no fixed window and no reset time; the limit is recalculated on every check from the stored payments (TRSLSCA-8 option 2, sliding window). Payments are grouped into 22.5-minute buckets, so the list stays bounded at 64 entries without merging old amounts into a fresher timestamp.
 
 ---
@@ -227,4 +233,4 @@ None of this is hidden in the code: every gap above is the absence of a feature 
 
 ---
 
-*Document version 2.8 — describes branch `pre-mainnet/hackenproof-notes` (post-audit hardening, not part of tag `v1.0.0-audited`), aligned with the remediated `remediation/hackenproof-2026` branch at its tip: two authorization paths, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle USDC settlement, rolling 24 h budget, the note 2 allowlist re-check at consume, time-bucketed ledger (note 1), 61 tests verified with `sui 1.85.2`. Supersedes rev. 1.2, which described `truslay_contracts` and `evaluate_transfer`. Prepared for HackenProof Contract No. 23112026/01.*
+*Document version 2.9 — describes branch `pre-mainnet/hackenproof-notes` (post-audit hardening, not part of tag `v1.0.0-audited`), aligned with the remediated `remediation/hackenproof-2026` branch at its tip: two authorization paths, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle USDC settlement, rolling 24 h budget, the note 2 allowlist re-check at consume, time-bucketed ledger (note 1), the owner-immutability decision (note 3), the `AdminCap` custody runbook in `OPERATIONS.md` (note 4), 61 tests verified with `sui 1.85.2`. Supersedes rev. 1.2, which described `truslay_contracts` and `evaluate_transfer`. Prepared for HackenProof Contract No. 23112026/01.*

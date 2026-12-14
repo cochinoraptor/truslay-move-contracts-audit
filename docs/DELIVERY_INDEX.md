@@ -5,7 +5,8 @@ Map of the HackenProof Clause 2.3 deliverables to the files that satisfy them, f
 
 Code state: the **`agent_firewall`** package (Move 2024) on branch `pre-mainnet/hackenproof-notes`,
 built from tag `v1.0.0-audited` (`b51150c`). **This branch is post-audit hardening and is not part of
-the audited tag**: it adds the HackenProof pre-mainnet note 2 allowlist re-check at consume. The
+the audited tag**: it carries the HackenProof pre-mainnet notes 1–4 (time-bucketed ledger, allowlist
+re-check at consume, `owner`-immutability rationale, `AdminCap` custody runbook). The
 audited baseline is `main` at `3088b55`. Verified with `sui 1.85.2-e36218779b8c`: build exit 0,
 61/61 tests passing.
 
@@ -30,6 +31,7 @@ audited baseline is `main` at `3088b55`. Verified with `sui 1.85.2-e36218779b8c`
 | Layer 7 context | `docs/LAYER7_ANCHORING.md` | How the identity, policy and approval records feed the ledger-root anchor that the payment path writes |
 | Entry point | `README.md` | Scope, build and test commands, layout, contact |
 | Licence | `LICENSE` | MIT text in `LICENSE`; note that `Move.toml` declares `license = "BSL-1.1"`. The two disagree and should be reconciled before distribution |
+| Operations runbook | `OPERATIONS.md` | Key custody: the `AdminCap` must be held in a 3-of-5 multisig in production, key rotation, incident checklist |
 | Delivery checklist | `DELIVERY_CHECKLIST.md` | Delivery-level checklist, scope boundary, known open items |
 | Client's own findings | `AUDIT_FINDINGS_INTERNAL.md` | **Not part of the submission.** Kept as the client's remediation backlog; exclude it from the hand-off bundle so the review stays independent |
 
@@ -73,7 +75,10 @@ objects, 23 tests) and would have mis-described the code under review. What chan
 - the **rolling 24 h ledger**, the 5-minute proof cap, the policy/identity re-checks at settlement
   and the fail-closed legacy gate documented as the current behaviour;
 - test count **23 → 61** (44 + 16 + 1), and the reference run moved to
-  `sui 1.85.2-e36218779b8c`.
+  `sui 1.85.2-e36218779b8c`;
+- the HackenProof pre-mainnet notes 1–4 added after the tag: the time-bucketed 24 h ledger, the
+  allowlist re-check at consume, the `policy.owner`-immutability decision, and `OPERATIONS.md`
+  (`AdminCap` custody in a multisig). No `.move` file changed for notes 3 and 4.
 
 `docs/TEST_REPORT.md` is authoritative for build and test output; `SPECIFICATION.md` §12 and
 `DELIVERY_CHECKLIST.md` §3 summarise it and link to it.
