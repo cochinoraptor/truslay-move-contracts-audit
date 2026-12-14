@@ -6,7 +6,7 @@ Map of the HackenProof Clause 2.3 deliverables to the files that satisfy them, f
 Code state: the **`agent_firewall`** package (Move 2024) on branch `remediation/hackenproof-2026`;
 git `HEAD` is the tip of that branch (TRSLSCA-1 settlement re-checks, TRSLSCA-2 atomic receipt and
 TRSLSCA-6 dead-code removal), and the audited baseline is
-`main` at `3088b55`. Verified with `sui 1.85.2-e36218779b8c`: build exit 0, 58/58 tests passing.
+`main` at `3088b55`. Verified with `sui 1.85.2-e36218779b8c`: build exit 0, 59/59 tests passing.
 
 ## 1. Clause 2.3 requirements
 
@@ -15,7 +15,7 @@ TRSLSCA-6 dead-code removal), and the audited baseline is
 | **Subject materials** — the code under review | `sources/` | `agent_identity.move` (354 lines) and `spending_policy.move` (796 lines); `mock_usdc.move` (55 lines) is a test fixture and **out of audit scope**. SHA-256 digests in §3 | Complete |
 | **Business logic** — what the subject is meant to do | `BUSINESS_LOGIC.md` | User flow, business rules, worked examples, platform integration (shared objects and sponsored gas, Circle USDC settlement, six decimals, human-in-the-loop), and an explicit list of what this version does not do | Complete |
 | **Technical documentation** — how the subject works | `SPECIFICATION.md` | Per-function reference for both modules: purpose, constants, abort codes, structs, events, parameters, pre/post-conditions; the two settlement paths; inter-module calls; state invariants; access-control matrix; capability model; shared objects and sponsored transactions; Circle/PTB settlement; gas; upgradeability; dependency table; worked example; known limitations; verification record | Complete, rev. 4.3 |
-| **Tests** — evidence the subject behaves as documented | `tests/` + `docs/TEST_REPORT.md` | 58 Move unit tests (`spending_policy_tests.move` 43, `agent_identity_tests.move` 14, `mock_usdc_tests.move` 1) and the verbatim run: build exit 0, 58 passed / 0 failed, exit 0, with `sui 1.85.2` | Complete |
+| **Tests** — evidence the subject behaves as documented | `tests/` + `docs/TEST_REPORT.md` | 59 Move unit tests (`spending_policy_tests.move` 42, `agent_identity_tests.move` 16, `mock_usdc_tests.move` 1) and the verbatim run: build exit 0, 59 passed / 0 failed, exit 0, with `sui 1.85.2` | Complete |
 | **Remediation** — the 10 findings of the Preliminary Report | `REMEDIATION_SUMMARY.md` | One row per finding (TRSLSCA-1 … TRSLSCA-10) with the fix, the commit and the evidence; behaviour notes for integrators; residual notes | Complete, not part of the independent review bundle |
 
 ## 2. Supporting artifacts
@@ -38,7 +38,7 @@ TRSLSCA-6 dead-code removal), and the audited baseline is
 sha256sum sources/*.move     # must print the digests below
 sui --version                # reference run: 1.85.2-e36218779b8c
 sui move build               # exit 0, linter warnings only, 0 errors
-sui move test                # exit 0, 58 passed, 0 failed
+sui move test                # exit 0, 59 passed, 0 failed
 ```
 
 | File | SHA-256 |
@@ -71,7 +71,7 @@ objects, 23 tests) and would have mis-described the code under review. What chan
   atomic in-PTB receipt that cannot be used in a later transaction;
 - the **rolling 24 h ledger**, the 5-minute proof cap, the policy/identity re-checks at settlement
   and the fail-closed legacy gate documented as the current behaviour;
-- test count **23 → 58** (43 + 14 + 1), and the reference run moved to
+- test count **23 → 59** (42 + 16 + 1), and the reference run moved to
   `sui 1.85.2-e36218779b8c`.
 
 `docs/TEST_REPORT.md` is authoritative for build and test output; `SPECIFICATION.md` §12 and

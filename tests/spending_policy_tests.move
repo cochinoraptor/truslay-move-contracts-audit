@@ -1234,4 +1234,40 @@ module agent_firewall::spending_policy_tests {
         };
         scenario.end();
     }
+
+    /// REGRESSION TRSLSCA-9 / gap G9: a revoked identity can never be bound,
+    /// so the kill switch is enforced at binding time, not only at proof time.
+    #[test]
+    #[expected_failure(abort_code = 2, location = agent_firewall::agent_identity)]
+    fun bind_identity_rejects_revoked_identity() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 100, 1000, false);
+        agent_identity::share_registry_for_testing(scenario.ctx());
+        scenario.next_tx(ADMIN);
+        let mut registry: AgentRegistry = scenario.take_shared();
+        let clock = clock::create_for_testing(scenario.ctx());
+        let _id = agent_identity::register_agent(
+            &mut registry, AGENT, string::utf8(b"ipfs://m"), &clock, scenario.ctx(),
+        );
+        test_scenario::return_shared(registry);
+        scenario.next_tx(ADMIN);
+        {
+            let admin = take_admin(&mut scenario);
+            let identity_admin = take_identity_admin(&mut scenario);
+            let mut policy = take_policy(&scenario);
+            let mut identity: AgentIdentity = scenario.take_shared();
+            agent_identity::revoke_agent(&identity_admin, &mut identity, &clock);
+            spending_policy::bind_identity<SUI>(
+                &admin, &mut policy, &identity, scenario.ctx(),
+            );
+            // Unreachable: bind_identity aborts above. Kept so that every value
+            // is consumed on all paths.
+            test_scenario::return_shared(identity);
+            test_scenario::return_shared(policy);
+            scenario.return_to_sender(admin);
+            sui::transfer::public_transfer(identity_admin, ADMIN);
+            clock::destroy_for_testing(clock);
+        };
+        scenario.end();
+    }
 }

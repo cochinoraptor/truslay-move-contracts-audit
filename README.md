@@ -43,6 +43,11 @@ The identity kill switch (`revoked`) is enforced on the identity-aware paths thr
 `agent_identity::assert_active`. Both objects are **shared**, which is what lets the agent act
 autonomously and lets Truslay sponsor gas.
 
+Binding is one-way. `bind_identity` requires the identity owner to equal the policy owner, and a
+second, different identity aborts with `EAlreadyBound` (18): there is no rebind path. Operator
+tooling must pass the identity object id, not only the agent address, so an identity that a stranger
+registered for the same agent address cannot be selected.
+
 ## Build and test
 
 Requirements: the Sui CLI, version 1.85 or newer. The package uses Move 2024
@@ -54,7 +59,7 @@ sui move build
 sui move test
 ```
 
-Expected result: build exit 0 (linter warnings only, no errors) and **58 unit tests passing,
+Expected result: build exit 0 (linter warnings only, no errors) and **59 unit tests passing,
 0 failed**. The verbatim output of the reference run is in
 [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md).
 

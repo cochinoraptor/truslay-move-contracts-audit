@@ -6,7 +6,7 @@
 **Contract reference:** HackenProof Contract No. 23112026/01
 **Client:** Luis Guillermo Sanchez Jaramillo (Truslay, Colombia)
 **Auditor:** hProof OÜ (Estonia), rep. Dmytro Matviiv
-**Verified state:** branch `remediation/hackenproof-2026`, HEAD at the branch tip (`agent_firewall`, TRSLSCA-1 settlement re-checks, the TRSLSCA-2 atomic receipt, the TRSLSCA-6 dead-code removal and the TRSLSCA-7 `u128` lifetime total), build exit 0 and 58/58 tests passing with `sui 1.85.2-e36218779b8c`. The frozen state that was audited is `main` at `3088b55`. This document supersedes revision 3.3, which described the previous `truslay_contracts` source (`evaluate_transfer`, owned objects, 23 tests).
+**Verified state:** branch `remediation/hackenproof-2026`, HEAD at the branch tip (`agent_firewall`, TRSLSCA-1 settlement re-checks, the TRSLSCA-2 atomic receipt, the TRSLSCA-6 dead-code removal and the TRSLSCA-7 `u128` lifetime total), build exit 0 and 59/59 tests passing with `sui 1.85.2-e36218779b8c`. The frozen state that was audited is `main` at `3088b55`. This document supersedes revision 3.3, which described the previous `truslay_contracts` source (`evaluate_transfer`, owned objects, 23 tests).
 
 ---
 
@@ -360,7 +360,7 @@ Transfers a fresh `AdminCap` to the publisher. Nothing else: policies are create
 | Function | Signature (abridged) | Behaviour and aborts |
 |---|---|---|
 | `create_policy<T>` | `(_admin: &AdminCap, agent, max_per_tx, max_daily, whitelist_required, clock, ctx)` | Validates `agent != 0` (`EZeroAddress`), `max_per_tx > 0` (`EExceedsPerTx`), `max_per_tx <= max_daily` (`EExceedsDaily`). `owner = ctx.sender()`, `identity_bound = false`, empty allowlist, `paused = revoked = false`, `window_start_ms = now`. Emits `PolicyCreated`, shares the object. |
-| `bind_identity<T>` | `(_admin: &AdminCap, policy, identity: &AgentIdentity, ctx)` | Refuses on `revoked` (`EPolicyRevoked`); requires `identity.owner_of() == policy.owner` (`EIdentityOwnerMismatch`) and, when already bound, the same id (`EAlreadyBound`); requires `identity.agent_of() == policy.agent` (`EIdentityMismatch`); calls `agent_identity::assert_active` (propagates `EAgentRevoked`); stores `agent_identity_id` and sets `identity_bound = true`; emits `IdentityBound`. |
+| `bind_identity<T>` | `(_admin: &AdminCap, policy, identity: &AgentIdentity, ctx)` | Refuses on `revoked` (`EPolicyRevoked`); requires `identity.owner_of() == policy.owner` (`EIdentityOwnerMismatch`) and, when already bound, the same id (`EAlreadyBound`); requires `identity.agent_of() == policy.agent` (`EIdentityMismatch`); calls `agent_identity::assert_active` (propagates `EAgentRevoked`); stores `agent_identity_id` and sets `identity_bound = true`; emits `IdentityBound`. Binding is **one-way**: once bound, only the same id may be passed again (any other id aborts `EAlreadyBound`), and there is no rebind path. Operator tooling must pass the identity **object id**, not only the agent address. |
 | `add_recipient<T>` | `(_admin: &AdminCap, policy, recipient)` | Refuses on `revoked`; rejects `@0x0` (`EZeroAddress`); **idempotent** for an existing entry; enforces `MAX_RECIPIENTS` (`ETooManyRecipients`); appends; emits `RecipientAdded`. |
 | `remove_recipient<T>` | `(_admin: &AdminCap, policy, recipient)` | Refuses on `revoked`; `swap_remove` by index, **order not preserved**; silently no-ops when absent; emits `RecipientRemoved` only on removal. |
 | `set_limits<T>` | `(_admin: &AdminCap, policy, max_per_tx, max_daily)` | Refuses on `revoked` — a kill switch must not be reversible by resetting limits. Re-validates both invariants. Does **not** clamp `window_spent`: lowering `max_daily` below the current `window_spent` leaves the policy unable to spend until the window rolls (the `window_spent <= max_daily` assertion in `validate_and_debit` fires). |
@@ -516,7 +516,7 @@ This is a **compile-time package dependency**, not a value comparison: a policy 
 
 ## 4. State Invariants
 
-Properties of every reachable state, established by reading the code and exercised by the 58 unit tests (§15).
+Properties of every reachable state, established by reading the code and exercised by the 59 unit tests (§15).
 
 ### 4.1 Invariants that hold
 
@@ -734,7 +734,7 @@ agent_firewall = "0x0"
 | Framework (resolved) | `25e8dad32548bef9386a084f45e5ef233817d81b` (`Move.lock`) |
 | Package address | `0x0` (unpublished) |
 | Build | `sui move build` → exit 0, 20 linter warnings, no errors |
-| Tests | `sui move test` → `Test result: OK. Total tests: 58; passed: 58; failed: 0`, exit 0 |
+| Tests | `sui move test` → `Test result: OK. Total tests: 59; passed: 59; failed: 0`, exit 0 |
 
 Warnings are style-only (with one informational note) and none was fixed (the code is frozen): `WC02021` duplicate alias ×12, `WC09001` unused alias ×4, `WC09002` unused parameter (`bind_identity`'s `ctx`) ×1, `WC04037` deprecated `coin::create_currency` in `mock_usdc` ×1. In total 18 warnings, none fixed for the frozen code that was audited; the TRSLSCA-6 deletion removed `WC09011`, so the current build prints 18.
 
@@ -871,18 +871,18 @@ The global `AdminCap` is a centralized control point. In production, this capabi
 
 | File | Tests | Covers |
 |---|---|---|
-| `tests/spending_policy_tests.move` | 43 | happy path, sender gate, per-tx and daily limits, zero amount, allowlist (enforcement, empty list, add + dedupe), 24 h boundary, revoke (blocking, irreversibility), pause/unpause (admin and owner), stranger rejected, `set_limits` validation, proof happy path, proof requires binding, proof blocked after identity revocation, expired proof, paused policy issues no proof, identity-aware check after revocation, TRSLSCA-1 validity cap, settlement re-checks (happy path, owner pause, identity revoke, proof from another policy) and the two path-freeze PoCs (uncapped validity, revoked identity), TRSLSCA-2 in-PTB receipt (mint and consume in one PTB), TRSLSCA-3 admin-pause latch, TRSLSCA-4 bound-policy refusal (including the PDF bind → revoke → plain-gate path), TRSLSCA-7 `u128` lifetime total (seeded above `u64::MAX`, and 2^63 x 3 windows), TRSLSCA-8 rolling-window cases, TRSLSCA-9 binding checks |
+| `tests/spending_policy_tests.move` | 42 | happy path, sender gate, per-tx and daily limits, zero amount, allowlist (enforcement, empty list, add + dedupe), 24 h boundary, revoke (blocking, irreversibility), pause/unpause (admin and owner), stranger rejected, `set_limits` validation, proof happy path, proof requires binding, proof blocked after identity revocation, expired proof, paused policy issues no proof, identity-aware check after revocation, TRSLSCA-1 validity cap, settlement re-checks (happy path, owner pause, identity revoke, proof from another policy) and the two path-freeze PoCs (uncapped validity, revoked identity), TRSLSCA-2 in-PTB receipt (mint and consume in one PTB), TRSLSCA-3 admin-pause latch, TRSLSCA-4 bound-policy refusal (including the PDF bind → revoke → plain-gate path), TRSLSCA-7 `u128` lifetime total (seeded above `u64::MAX`, and 2^63 x 3 windows), TRSLSCA-8 rolling-window cases, TRSLSCA-9 binding checks (owner mismatch, second identity, revoked identity at binding time) |
 | `tests/agent_identity_tests.move` | 14 | sequential ids, owner/agent/metadata recorded, zero agent address, empty metadata, metadata rotation, reputation accrual, owner path for `record_action`, governor penalty via cap, penalty floor at zero, revoke idempotence, `assert_active` after revoke, `record_action` after revoke, `update_metadata` after revoke, owner-path revocation rejects a stranger |
 | `tests/mock_usdc_tests.move` | 1 | TRSLSCA-10: `init` freezes `CoinMetadata` and `TreasuryCap`; supply starts at zero |
-| **Total** | **58** | public API only; no module internals are poked |
+| **Total** | **59** | public API only; no module internals are poked |
 
 ### 15.3 Gaps
 
 - Events are not asserted (no event store in `sui::test_scenario`).
-- No fuzzing, property-based testing or gas metering; §4 is argued by inspection plus the 58 tests.
+- No fuzzing, property-based testing or gas metering; §4 is argued by inspection plus the 59 tests.
 - Nothing is exercised against a published package (`0x0`) or real Circle USDC; the currency is the `MOCK_USDC` fixture.
 - The `ApprovalProof` settlement flow is tested up to consumption; no test moves real funds.
 
 ---
 
-*Document version 4.6 — aligned with the remediated `remediation/hackenproof-2026` branch at its tip (package rename, `check_and_update` and `check_and_update_with_identity` in place of `evaluate_transfer`, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle settlement model, rolling 24 h ledger, 58 tests verified with `sui 1.85.2-e36218779b8c`). Supersedes rev. 3.3, which described `truslay_contracts` at commit `2309caf`. Prepared for HackenProof Contract No. 23112026/01.*
+*Document version 4.7 — aligned with the remediated `remediation/hackenproof-2026` branch at its tip (package rename, `check_and_update` and `check_and_update_with_identity` in place of `evaluate_transfer`, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle settlement model, rolling 24 h ledger, 59 tests verified with `sui 1.85.2-e36218779b8c`). Supersedes rev. 3.3, which described `truslay_contracts` at commit `2309caf`. Prepared for HackenProof Contract No. 23112026/01.*

@@ -5,7 +5,7 @@
 their status in the final `agent_firewall` code, so the team has a remediation backlog.
 **Contract reference:** HackenProof Contract No. 23112026/01.
 **Code state:** the `agent_firewall` package on branch `remediation/hackenproof-2026`, at the branch
-tip; the audited baseline is `main` at `3088b55`. Build exit 0, 58/58 tests passing with
+tip; the audited baseline is `main` at `3088b55`. Build exit 0, 59/59 tests passing with
 `sui 1.85.2-e36218779b8c`.
 
 These findings were raised against the **previous** source (`truslay_contracts`, 211/105 lines,

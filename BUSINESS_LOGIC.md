@@ -64,7 +64,7 @@ A new policy starts with an **empty list of allowed recipients**, and an empty l
 
 ### Step 3 — The company links the policy to the identity
 
-`bind_identity` stores the identity's number in the policy and refuses if the identity belongs to a different agent address, has a different owner, or has been revoked. It also refuses to bind a second, different identity. This is what makes revocation meaningful: a fresh active identity cannot be swapped in to bypass a revocation.
+`bind_identity` stores the identity's number in the policy and refuses if the identity belongs to a different agent address, has a different owner, or has been revoked. It also refuses to bind a second, different identity, so binding is one-way: there is no rebind path, and operator tooling must pass the identity object id, not only the agent address. This is what makes revocation meaningful: a fresh active identity cannot be swapped in to bypass a revocation.
 
 ### Step 4 — The company adds approved recipients
 
@@ -104,7 +104,7 @@ Only the admin cap can clear an admin pause; the owner path aborts with `EPaused
 | **Per-payment cap** | No single payment may exceed the amount the company set. A payment exactly equal to the cap is allowed. |
 | **Daily budget** | All payments in a rolling 24-hour window must add up to no more than the daily amount. Every payment counts for 24 hours and then stops counting. |
 | **Recipient list (whitelist)** | Money can only go to payees the company added; an empty list blocks everything. Payees can be added (idempotently), removed, and the list is capped at 128. |
-| **Identity binding** | A policy answers only for the identity bound to it, and only while that identity is active. Binding requires the identity's owner to match the policy owner and its operational address to match the policy's agent. |
+| **Identity binding** | A policy answers only for the identity bound to it, and only while that identity is active. Binding requires the identity's owner to match the policy owner and its operational address to match the policy's agent. Binding is one-way; there is no rebind path. |
 | **Who may spend** | Only the address recorded as `agent` in the policy. The company's capability cannot spend; the agent's address cannot configure. |
 | **Ownership** | Configuration requires the module's `AdminCap`; the policy owner may also pause and resume without the cap. The agent, Truslay staff and third parties cannot configure anything. |
 | **Revocation** | Both switches are permanent and irreversible on-chain. Records are kept for auditing. |
@@ -227,4 +227,4 @@ None of this is hidden in the code: every gap above is the absence of a feature 
 
 ---
 
-*Document version 2.5 — aligned with the remediated `remediation/hackenproof-2026` branch at its tip: two authorization paths, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle USDC settlement, rolling 24 h budget, 58 tests verified with `sui 1.85.2`. Supersedes rev. 1.2, which described `truslay_contracts` and `evaluate_transfer`. Prepared for HackenProof Contract No. 23112026/01.*
+*Document version 2.6 — aligned with the remediated `remediation/hackenproof-2026` branch at its tip: two authorization paths, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle USDC settlement, rolling 24 h budget, 59 tests verified with `sui 1.85.2`. Supersedes rev. 1.2, which described `truslay_contracts` and `evaluate_transfer`. Prepared for HackenProof Contract No. 23112026/01.*

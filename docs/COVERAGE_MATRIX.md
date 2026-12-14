@@ -5,7 +5,7 @@ justification for why it cannot be exercised by a Move unit test. Test names are
 in `tests/`; results are in [`TEST_REPORT.md`](TEST_REPORT.md).
 
 Code state: remediated `agent_firewall` package on branch `remediation/hackenproof-2026`, at the
-branch tip. Reference run: `sui 1.85.2-e36218779b8c`, **58 tests passed, 0 failed**, build exit 0.
+branch tip. Reference run: `sui 1.85.2-e36218779b8c`, **59 tests passed, 0 failed**, build exit 0.
 
 ## 1. Spending policy — limits and the atomic gate
 
@@ -94,7 +94,7 @@ The window is rolling, not fixed. `roll_window` stores each spend with its times
 | 46 | `revoke_agent_as_owner` by a stranger | Abort `ENotOwner` (5) | Tested | `revoke_as_owner_rejects_stranger` |
 | 47 | Metadata longer than 512 bytes | Abort `EMetadataTooLong` (3) | **Not tested** (only the empty case) | Gap G8 |
 | 48 | Registry counter overflow (`ERegistryOverflow`) | Abort (6) | Unreachable in a test: requires 2^64 registrations | Documented gap |
-| 49 | `binding` a revoked identity to a policy | Abort `EAgentRevoked` (2) from `bind_identity` | **Not tested** directly (the same assertion is covered at proof time) | Gap G9 |
+| 49 | `binding` a revoked identity to a policy | Abort `EAgentRevoked` (2) from `bind_identity` | Tested | `bind_identity_rejects_revoked_identity` |
 | 50 | `bind_identity` with an identity whose `agent` differs | Abort `EIdentityMismatch` (11) | **Not tested** on the binding path (11 is tested on the proof path) | Gap G10 |
 
 ## 4. Documented limitations (behaviour is the finding)
@@ -139,13 +139,12 @@ The window is rolling, not fixed. `roll_window` stores each spend with its times
 | G6 | ~~`validity_ms = 0` untested~~ | **Closed**: `proof_validity_zero_aborts` asserts `EValidityTooLong` | — |
 | G7 | Settlement-side verification untested | The proof is only as strong as the consumer's checks | integration test outside the package |
 | G8 | Oversized metadata untested | Only the empty case is asserted | 513-byte `String` |
-| G9 | `bind_identity` on a revoked identity untested | The kill switch at binding time | revoke identity, then bind, expect `EAgentRevoked` |
 | G10 | `EIdentityMismatch` untested on the binding path | Binding a policy to a foreign identity | register two identities, bind the wrong one; the proof path already asserts 11 |
 | W-1 | Ledger merge at 64 entries untested | The merge is the bound on window accounting | record 65 spends in one window and check the merged front entry |
 
 ## 8. Summary
 
-- **58 tests run**, all passing: 43 in the policy suite, 14 in the identity suite, 1 in the mock
+- **59 tests run**, all passing: 42 in the policy suite, 16 in the identity suite, 1 in the mock
   currency suite.
 - **The remediation paths are covered**: the in-PTB settlement re-checks, the two path-freeze PoCs
   and the 5-minute cap (TRSLSCA-1), the atomic receipt (TRSLSCA-2), proof
@@ -153,7 +152,7 @@ The window is rolling, not fixed. `roll_window` stores each spend with its times
   the sender check on `record_action` (TRSLSCA-5), the `u128` lifetime total (TRSLSCA-7), the rolling window
   and its boundary bypass (TRSLSCA-8), binding checks (TRSLSCA-9) and the frozen mock handles
   (TRSLSCA-10).
-- **Open gaps**: G1–G4 and G7–G10, plus W-1. G5 and G6 are closed. None is a security hole in the shipped
+- **Open gaps**: G1–G4, G8 and G10, plus W-1. G5, G6 and G9 are closed. None is a security hole in the shipped
   code path, but each is an untested branch a reviewer should read line by line.
 - **Two classes are excluded by construction** (reentrancy, signature replay) and two by the absence
   of a network (contention, settlement).
@@ -170,5 +169,5 @@ The window is rolling, not fixed. `roll_window` stores each spend with its times
 | TRSLSCA-6 | Dead `governor` field, `governor()` view and `ENotAdmin` removed; multisig note added | — |
 | TRSLSCA-7 | `total_spent` is `u128`; guard and `ESpendOverflow` removed | `total_spent_widens_past_u64_max`, `total_spent_accumulates_across_windows` |
 | TRSLSCA-8 | Rolling 24 h ledger | `window_boundary_does_not_double_budget`, `window_prorated_carry_bypass_aborts`, `window_reopens_after_two_days` |
-| TRSLSCA-9 | Binding owner check and single binding | `bind_identity_rejects_foreign_owner`, `bind_identity_rejects_second_identity` |
+| TRSLSCA-9 | Binding owner check, one-way binding, revoked identity refused | `bind_identity_rejects_foreign_owner`, `bind_identity_rejects_second_identity`, `bind_identity_rejects_revoked_identity` |
 | TRSLSCA-10 | Mock handles frozen | `init_freezes_metadata_and_treasury` |

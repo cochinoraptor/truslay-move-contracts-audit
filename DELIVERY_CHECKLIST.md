@@ -11,9 +11,9 @@ audited is `main` at
 **Documentation revision:** 4.3 — aligned with the remediated code (package rename, two authorization
 paths, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause,
 `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle settlement
-model, rolling 24 h ledger, 58 tests).
+model, rolling 24 h ledger, 59 tests).
 
-**Status:** all 58 tests passing — `sui move build` exit 0, `sui move test` exit 0, verified with Sui
+**Status:** all 59 tests passing — `sui move build` exit 0, `sui move test` exit 0, verified with Sui
 CLI 1.85.2 (`sui 1.85.2-e36218779b8c`).
 
 ---
@@ -35,8 +35,8 @@ CLI 1.85.2 (`sui 1.85.2-e36218779b8c`).
       limitations, verification record.
 - [x] **Unit tests included and passing** — `tests/spending_policy_tests.move` (41 tests),
       `tests/agent_identity_tests.move` (13 tests) and `tests/mock_usdc_tests.move` (1 test),
-      **58 in total**, written against `sui::test_scenario` + `#[test_only]` clock helpers;
-      **58 passed, 0 failed** with `sui 1.85.2-e36218779b8c` (§3.2, `docs/TEST_REPORT.md`).
+      **59 in total**, written against `sui::test_scenario` + `#[test_only]` clock helpers;
+      **59 passed, 0 failed** with `sui 1.85.2-e36218779b8c` (§3.2, `docs/TEST_REPORT.md`).
 - [x] **`BUSINESS_LOGIC.md` in plain language (rev. 2.1)** — user flow, business rules, three worked
       examples, SDK/settlement integration, platform context (shared objects and sponsored gas, Circle
       USDC with six decimals, human-in-the-loop), and an explicit list of what this version does not do.
@@ -75,7 +75,7 @@ CLI 1.85.2 (`sui 1.85.2-e36218779b8c`).
 | `README.md` | Entry point: scope, digests, commands, layout | updated |
 | `LICENSE` | MIT licence (note: `Move.toml` declares BSL-1.1 — reconcile) | present |
 | `.gitignore` | Excludes `build/` | present |
-| `docs/TEST_REPORT.md` | Verbatim `sui --version` / `build` / `test` output for the 58 tests | updated |
+| `docs/TEST_REPORT.md` | Verbatim `sui --version` / `build` / `test` output for the 59 tests | updated |
 | `docs/COVERAGE_MATRIX.md` | Edge cases: tests, gaps G1–G10, limitations | updated |
 | `docs/DELIVERY_INDEX.md` | Clause 2.3 → artefact map | updated |
 | `docs/LAYER7_ANCHORING.md` | Layer-7 anchoring boundary | updated |
@@ -108,7 +108,7 @@ Reproduce with `sha256sum sources/*.move`.
 | Secrets / credentials scan | manual review of both modules and `Move.toml` | none found |
 | External dependencies limited to the Sui framework | `Move.toml` review | confirmed |
 | **Build** | `sui move build` with `sui 1.85.2-e36218779b8c` | **exit 0** — no errors; 18 linter warnings (19 before the TRSLSCA-6 deletion removed `WC09011`) |
-| **Unit tests executed** | `sui move test` with `sui 1.85.2-e36218779b8c` | **58 passed, 0 failed** — `Test result: OK. Total tests: 58; passed: 58; failed: 0`, exit 0 |
+| **Unit tests executed** | `sui move test` with `sui 1.85.2-e36218779b8c` | **59 passed, 0 failed** — `Test result: OK. Total tests: 59; passed: 59; failed: 0`, exit 0 |
 | Test-harness fix | two `EC04007` incompatible-type errors in `tests/spending_policy_tests.move` (admin cap of the wrong module) | fixed inside `tests/` only; the two `AdminCap` structs were not merged |
 | Source digests after the run | `sha256sum sources/*.move` | identical to §3.1 |
 
@@ -223,7 +223,7 @@ Widened `SpendingPolicy.total_spent` to `u128` and changed the debit to `policy.
 numbers and 16 is a gap. The view `total_spent()` now returns `u128` (ABI change for integrators).
 `set_totals_for_testing` takes `u128`. `spend_overflow_aborts` was deleted and replaced by
 `total_spent_widens_past_u64_max` and `total_spent_accumulates_across_windows`. Test count 57 → 58
-(43 policy + 14 identity + 1 mock). New SHA-256 and line count (796) in section 3.1.
+(41 policy + 16 identity + 1 mock). New SHA-256 and line count (796) in section 3.1.
 
 ### 6.6 TRSLSCA-8 documentation alignment (2026-12-14)
 
@@ -232,6 +232,16 @@ documentation was aligned to it: `SPECIFICATION.md` §14.4, `README.md`, `BUSINE
 `docs/COVERAGE_MATRIX.md` §1.1 and the TRSLSCA-8 row of `REMEDIATION_SUMMARY.md` now state
 explicitly that the window is rolling with no reset point, and that option 1 ("keep the fixed window
 as documented") does not apply. Test count stays 58; `sources/` and `tests/` are unchanged.
+
+### 6.7 TRSLSCA-9 binding hardening (2026-12-14)
+
+No contract code change. `bind_identity` already enforces the report's three requirements (owner
+equality, `!identity_bound` for a different id, `assert_active`); the check is present since `94785ba`.
+The optional `admin rebind_identity` was **not added**: one-way binding is stricter, because it removes
+every path that could replace a bound or revoked identity and adds no privileged entry point. The
+operator rule "bind by object id" is now in `README.md`, `SPECIFICATION.md` §2.7 and `BUSINESS_LOGIC.md`.
+Added `bind_identity_rejects_revoked_identity` (closes coverage gap G9). Test count 58 → 59
+(42 policy + 16 identity + 1 mock). No `sources/` file changed; digest and line count unchanged.
 
 ### 6.2 Original rewrite (2026-12-04)
 
@@ -254,5 +264,5 @@ remediation, 16 hours for the remediation check.
 
 ---
 
-*Document version 4.5 — aligned with the remediated `agent_firewall` package (58 tests, `sui 1.85.2`).
+*Document version 4.6 — aligned with the remediated `agent_firewall` package (59 tests, `sui 1.85.2`).
 Revision 1.4 described `truslay_contracts` at `2309caf` with 23 tests.*
