@@ -48,10 +48,13 @@ module agent_firewall::spending_policy {
     /// The agent used to pick any `validity_ms`, so a proof could outlive the
     /// policy's kill switch. A short TTL bounds that exposure.
     const MAX_PROOF_VALIDITY_MS: u64 = 300_000;
-    /// TRSLSCA-8: hard cap on the rolling-window ledger. When the cap is hit,
-    /// `record_spend` merges the two front entries, so the ledger stays bounded
-    /// and the merge is conservative: a spend can expire later, never earlier.
+    /// TRSLSCA-8: hard cap on the rolling-window ledger. `record_spend` groups
+    /// spends into `BUCKET_MS` buckets, so `MAX_SPEND_ENTRIES` buckets cover one
+    /// day and the ledger stays bounded without merging.
     const MAX_SPEND_ENTRIES: u64 = 64;
+    /// NOTE 1: width of one ledger bucket. `MAX_SPEND_ENTRIES` buckets span one
+    /// day (1,350,000 ms = 22.5 min).
+    const BUCKET_MS: u64 = DAY_MS / MAX_SPEND_ENTRIES;
 
     // ---------- Errors ----------
     /// Caller is not the policy's agent.
@@ -640,22 +643,21 @@ module agent_firewall::spending_policy {
     }
 
     /// TRSLSCA-8: appends a spend to the rolling ledger and keeps it bounded.
-    /// At `MAX_SPEND_ENTRIES` the two front entries merge into one that keeps
-    /// the NEWER timestamp, so the merged amount counts at least as long as its
-    /// parts. That over-counts, never under-counts: the merge may deny a spend,
-    /// it can never allow one that the exact ledger denies.
+    /// NOTE 1: spends are grouped into buckets of `BUCKET_MS`, stamped with the
+    /// bucket END, instead of being merged. An amount therefore counts for at
+    /// least 24 h and is never forgotten early, and its timestamp never moves, so
+    /// a busy agent cannot be starved by a merged entry that keeps its freshness.
+    /// `MAX_SPEND_ENTRIES` buckets cover one day, so the list stays bounded.
+    /// The rounding over-counts by at most one bucket: it can deny a spend, never
+    /// allow one that the exact ledger denies.
     fun record_spend<T>(policy: &mut SpendingPolicy<T>, now: u64, amount: u64) {
-        policy.recent_spends.push_back(SpendEntry { at_ms: now, amount });
-        if (policy.recent_spends.length() > MAX_SPEND_ENTRIES) {
-            let SpendEntry { at_ms: first_at, amount: first_amount } =
-                policy.recent_spends.remove(0);
-            let SpendEntry { at_ms: second_at, amount: second_amount } =
-                policy.recent_spends.remove(0);
-            let at_ms = if (first_at > second_at) first_at else second_at;
-            policy.recent_spends.insert(SpendEntry {
-                at_ms,
-                amount: first_amount + second_amount,
-            }, 0);
+        let bucket_end = ((now / BUCKET_MS) + 1) * BUCKET_MS;
+        let len = policy.recent_spends.length();
+        if (len > 0 && policy.recent_spends[len - 1].at_ms == bucket_end) {
+            policy.recent_spends[len - 1].amount =
+                policy.recent_spends[len - 1].amount + amount;
+        } else {
+            policy.recent_spends.push_back(SpendEntry { at_ms: bucket_end, amount });
         }
     }
 

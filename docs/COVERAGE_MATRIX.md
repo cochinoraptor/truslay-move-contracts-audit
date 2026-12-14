@@ -7,7 +7,7 @@ in `tests/`; results are in [`TEST_REPORT.md`](TEST_REPORT.md).
 Code state: remediated `agent_firewall` package on branch `pre-mainnet/hackenproof-notes`, built from
 tag `v1.0.0-audited` (`b51150c`). **This branch is post-audit hardening and is not part of the audited
 tag**: it adds the HackenProof pre-mainnet note 2 allowlist re-check at consume. Reference run:
-`sui 1.85.2-e36218779b8c`, **60 tests passed, 0 failed**, build exit 0.
+`sui 1.85.2-e36218779b8c`, **61 tests passed, 0 failed**, build exit 0.
 
 ## 1. Spending policy — limits and the atomic gate
 
@@ -39,7 +39,7 @@ The window is rolling, not fixed. `roll_window` stores each spend with its times
 | W1 | Spend at `t = DAY - 1 ms`, then the full cap again at `t = 2*DAY - 2 s` | Abort `EExceedsDaily` (3): the first spend is still inside `(now - 24h, now]` | **Tested** | `window_prorated_carry_bypass_aborts` |
 | W2 | Spend the full cap, then try 1 unit at exactly `t = DAY` | Abort `EExceedsDaily` (3): the boundary spend still counts | **Tested** | `window_boundary_does_not_double_budget` |
 | W3 | Spend the full cap, then wait two days | Budget is usable again; the ledger drops the old entry | **Tested** | `window_reopens_after_two_days` |
-| W4 | Ledger reaches `MAX_SPEND_ENTRIES` (64) and the two front entries merge | Merged entry keeps the newer timestamp, so it counts at least as long as its parts (conservative) | **Not tested** | Gap W-1 |
+| W4 | Ledger reaches `MAX_SPEND_ENTRIES` (64) with more than 64 spends in a window | Spends are grouped into 22.5-min buckets stamped with the bucket end; no merge and no drift | Tested | `ledger_handles_more_than_64_spends_in_a_window` |
 
 ## 2. Spending policy — pause, revoke, proof lifecycle
 
@@ -142,11 +142,11 @@ The window is rolling, not fixed. `roll_window` stores each spend with its times
 | G7 | Settlement-side verification untested | The proof is only as strong as the consumer's checks | integration test outside the package |
 | G8 | Oversized metadata untested | Only the empty case is asserted | 513-byte `String` |
 | G10 | `EIdentityMismatch` untested on the binding path | Binding a policy to a foreign identity | register two identities, bind the wrong one; the proof path already asserts 11 |
-| W-1 | Ledger merge at 64 entries untested | The merge is the bound on window accounting | record 65 spends in one window and check the merged front entry |
+| W-1 | ~~Ledger merge at 64 entries untested~~ | **Closed** (note 1): buckets replaced the merge | `ledger_handles_more_than_64_spends_in_a_window` |
 
 ## 8. Summary
 
-- **60 tests run**, all passing: 43 in the policy suite, 16 in the identity suite, 1 in the mock
+- **61 tests run**, all passing: 44 in the policy suite, 16 in the identity suite, 1 in the mock
   currency suite.
 - **The remediation paths are covered**: the in-PTB settlement re-checks, the two path-freeze PoCs
   and the 5-minute cap (TRSLSCA-1), the atomic receipt (TRSLSCA-2), proof
@@ -154,7 +154,7 @@ The window is rolling, not fixed. `roll_window` stores each spend with its times
   the sender check on `record_action` (TRSLSCA-5), the `u128` lifetime total (TRSLSCA-7), the rolling window
   and its boundary bypass (TRSLSCA-8), binding checks (TRSLSCA-9), the frozen mock handles
   (TRSLSCA-10) and the allowlist re-check at consume (pre-mainnet note 2).
-- **Open gaps**: G1–G4, G7, G8 and G10, plus W-1. G5, G6 and G9 are closed. None is a security hole in the shipped
+- **Open gaps**: G1–G4, G7, G8 and G10. G5, G6, G9 and W-1 are closed. None is a security hole in the shipped
   code path, but each is an untested branch a reviewer should read line by line.
 - **Two classes are excluded by construction** (reentrancy, signature replay) and two by the absence
   of a network (contention, settlement).
@@ -181,4 +181,5 @@ These changes are on branch `pre-mainnet/hackenproof-notes`, built from tag `v1.
 
 | Note | Change | Tests |
 |---|---|---|
+| Note 1 | `record_spend` groups spends into 22.5-min buckets stamped with the bucket end; no merge and no drift, so a busy agent is not starved. Bounded over-count of at most one bucket, fail-closed | `ledger_handles_more_than_64_spends_in_a_window` |
 | Note 2 | `consume_approval_proof` re-reads the allowlist when `whitelist_required` is set; `ERecipientNotAllowed` (4). `proof_is_valid` returns `false` in the same case | `consume_rejects_recipient_removed_after_issue` |

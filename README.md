@@ -9,7 +9,7 @@ the HackenProof Preliminary Report; see [`REMEDIATION_SUMMARY.md`](REMEDIATION_S
 | Path | Lines | Role |
 |---|---|---|
 | `sources/agent_identity.move` | 354 | `AgentRegistry`, `AgentIdentity` (shared): registration, metadata, reputation, one-way revocation, `AdminCap` |
-| `sources/spending_policy.move` | 806 | `SpendingPolicy<T>` (shared) and `ApprovalProof`: per-tx / 24 h limits, allowlist, pause/revoke with admin-pause latch, atomic check, proof lifecycle |
+| `sources/spending_policy.move` | 808 | `SpendingPolicy<T>` (shared) and `ApprovalProof`: per-tx / 24 h limits, allowlist, pause/revoke with admin-pause latch, atomic check, proof lifecycle |
 | `sources/mock_usdc.move` | 55 | **Test fixture only** (`MOCK_USDC` one-time witness + `mint`). Out of audit scope. `mock_usdc` is a test-only module: `init` freezes `CoinMetadata` and `TreasuryCap` (the cap is locked, not burned), so no one can change the metadata or mint after deployment. Do not use this module in production. |
 
 Only the two modules above are in scope. Everything else — the manifest, the tests and the
@@ -24,7 +24,7 @@ state that was audited is `main` at
 | File | SHA-256 |
 |---|---|
 | `sources/agent_identity.move` | `89cb20ce9a580c8addd992ebcaa2dd14e3f13466cd9261236953aeb67c598db2` |
-| `sources/spending_policy.move` | `7dd95af9b157f5f294c96345b33a4403d63e64092aaf0f032d7dcf36721fa245` |
+| `sources/spending_policy.move` | `f4fdd223fb9c5643070b0ed4320cae1d8a4ae67a49c7462d5f1a9ab144942ce5` |
 | `sources/mock_usdc.move` | `7560c8904b581b74305d2d6d0417cdfdbe48cb50923d682cc06af6f7f245bf88` |
 
 ## What the contracts do
@@ -61,7 +61,7 @@ sui move build
 sui move test
 ```
 
-Expected result: build exit 0 (linter warnings only, no errors) and **60 unit tests passing,
+Expected result: build exit 0 (linter warnings only, no errors) and **61 unit tests passing,
 0 failed**. The verbatim output of the reference run is in
 [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md).
 
@@ -81,7 +81,7 @@ same dependency tree on any machine even though `Move.toml` names the `framework
 │   └── mock_usdc.move        # test fixture, out of scope
 ├── tests/
 │   ├── agent_identity_tests.move    # 16 tests
-│   ├── spending_policy_tests.move   # 43 tests (incl. remediation and boundary cases)
+│   ├── spending_policy_tests.move   # 44 tests (incl. remediation and boundary cases)
 │   └── mock_usdc_tests.move         # 1 test
 ├── docs/
 │   ├── TEST_REPORT.md        # verbatim build and test output

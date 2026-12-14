@@ -9,19 +9,19 @@
 **This branch is post-audit hardening and is not part of the audited tag**: it adds the HackenProof
 pre-mainnet note 2 allowlist re-check at consume. The frozen state that was audited is `main` at
 `3088b55ac794ddb4ab9c0c930f54b16e7f2a8590`.
-**Documentation revision:** 4.8 — aligned with the remediated code (package rename, two authorization
+**Documentation revision:** 4.9 — aligned with the remediated code (package rename, two authorization
 paths, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause,
 `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle settlement
-model, rolling 24 h ledger, the note 2 allowlist re-check at consume, 60 tests).
+model, time-bucketed 24 h ledger (note 1), the note 2 allowlist re-check at consume, 61 tests).
 
-**Status:** all 60 tests passing — `sui move build` exit 0, `sui move test` exit 0, verified with Sui
+**Status:** all 61 tests passing — `sui move build` exit 0, `sui move test` exit 0, verified with Sui
 CLI 1.85.2 (`sui 1.85.2-e36218779b8c`).
 
 ---
 
 ## 1. Deliverable checklist
 
-- [x] **Complete source code** — `sources/spending_policy.move` (806 lines) and
+- [x] **Complete source code** — `sources/spending_policy.move` (808 lines) and
       `sources/agent_identity.move` (354 lines), plus `sources/mock_usdc.move` (55 lines, test fixture,
       out of scope). SHA-256 recorded in §3.1.
 - [x] **`Move.toml` with dependencies** — `name = "agent_firewall"`, `edition = "2024.beta"`,
@@ -34,10 +34,10 @@ CLI 1.85.2 (`sui 1.85.2-e36218779b8c`).
       access-control matrix, capability model, shared objects and sponsored transactions, Circle USDC
       architecture, gas, upgradeability, dependencies, build/version, worked example, known
       limitations, verification record.
-- [x] **Unit tests included and passing** — `tests/spending_policy_tests.move` (43 tests),
+- [x] **Unit tests included and passing** — `tests/spending_policy_tests.move` (44 tests),
       `tests/agent_identity_tests.move` (16 tests) and `tests/mock_usdc_tests.move` (1 test),
-      **60 in total**, written against `sui::test_scenario` + `#[test_only]` clock helpers;
-      **60 passed, 0 failed** with `sui 1.85.2-e36218779b8c` (§3.2, `docs/TEST_REPORT.md`).
+      **61 in total**, written against `sui::test_scenario` + `#[test_only]` clock helpers;
+      **61 passed, 0 failed** with `sui 1.85.2-e36218779b8c` (§3.2, `docs/TEST_REPORT.md`).
 - [x] **`BUSINESS_LOGIC.md` in plain language (rev. 2.1)** — user flow, business rules, three worked
       examples, SDK/settlement integration, platform context (shared objects and sponsored gas, Circle
       USDC with six decimals, human-in-the-loop), and an explicit list of what this version does not do.
@@ -63,10 +63,10 @@ CLI 1.85.2 (`sui 1.85.2-e36218779b8c`).
 | `Move.toml` | Package manifest, framework dependency, edition | updated for `agent_firewall` |
 | `Move.lock` | Resolved dependency graph; pins `Sui` + `MoveStdlib` to `25e8dad32548bef9386a084f45e5ef233817d81b` (env `testnet`) | present |
 | `sources/agent_identity.move` | Registry, identity, metadata, reputation, revocation, `AdminCap` (354 lines) | in scope |
-| `sources/spending_policy.move` | Policy, limits, rolling window, allowlist, pause/revoke, atomic check, `ApprovalProof` (806 lines) | in scope |
+| `sources/spending_policy.move` | Policy, limits, rolling window, allowlist, pause/revoke, atomic check, `ApprovalProof` (808 lines) | in scope |
 | `sources/mock_usdc.move` | `MOCK_USDC` test currency (55 lines) | test fixture, out of scope |
 | `tests/agent_identity_tests.move` | Identity unit tests (16) | supporting evidence |
-| `tests/spending_policy_tests.move` | Policy unit tests (43, incl. remediation and boundary cases) | supporting evidence |
+| `tests/spending_policy_tests.move` | Policy unit tests (44, incl. remediation and boundary cases) | supporting evidence |
 | `tests/mock_usdc_tests.move` | Freeze test for the mock currency (1) | supporting evidence |
 | `SPECIFICATION.md` | Technical specification | rev. 4.7 |
 | `BUSINESS_LOGIC.md` | Plain-language behaviour | rev. 2.6 |
@@ -76,7 +76,7 @@ CLI 1.85.2 (`sui 1.85.2-e36218779b8c`).
 | `README.md` | Entry point: scope, digests, commands, layout | updated |
 | `LICENSE` | MIT licence (note: `Move.toml` declares BSL-1.1 — reconcile) | present |
 | `.gitignore` | Excludes `build/` | present |
-| `docs/TEST_REPORT.md` | Verbatim `sui --version` / `build` / `test` output for the 60 tests | updated |
+| `docs/TEST_REPORT.md` | Verbatim `sui --version` / `build` / `test` output for the 61 tests | updated |
 | `docs/COVERAGE_MATRIX.md` | Edge cases: tests, gaps G1–G10, limitations | updated |
 | `docs/DELIVERY_INDEX.md` | Clause 2.3 → artefact map | updated |
 | `docs/LAYER7_ANCHORING.md` | Layer-7 anchoring boundary | updated |
@@ -95,7 +95,7 @@ The audited modules were not edited during the documentation pass.
 | File | SHA-256 |
 |---|---|
 | `sources/agent_identity.move` | `89cb20ce9a580c8addd992ebcaa2dd14e3f13466cd9261236953aeb67c598db2` |
-| `sources/spending_policy.move` | `7dd95af9b157f5f294c96345b33a4403d63e64092aaf0f032d7dcf36721fa245` |
+| `sources/spending_policy.move` | `f4fdd223fb9c5643070b0ed4320cae1d8a4ae67a49c7462d5f1a9ab144942ce5` |
 | `sources/mock_usdc.move` | `7560c8904b581b74305d2d6d0417cdfdbe48cb50923d682cc06af6f7f245bf88` |
 
 Reproduce with `sha256sum sources/*.move`.
@@ -109,7 +109,7 @@ Reproduce with `sha256sum sources/*.move`.
 | Secrets / credentials scan | manual review of both modules and `Move.toml` | none found |
 | External dependencies limited to the Sui framework | `Move.toml` review | confirmed |
 | **Build** | `sui move build` with `sui 1.85.2-e36218779b8c` | **exit 0** — no errors; 18 linter warnings (19 before the TRSLSCA-6 deletion removed `WC09011`) |
-| **Unit tests executed** | `sui move test` with `sui 1.85.2-e36218779b8c` | **60 passed, 0 failed** — `Test result: OK. Total tests: 60; passed: 60; failed: 0`, exit 0 |
+| **Unit tests executed** | `sui move test` with `sui 1.85.2-e36218779b8c` | **61 passed, 0 failed** — `Test result: OK. Total tests: 61; passed: 61; failed: 0`, exit 0 |
 | Test-harness fix | two `EC04007` incompatible-type errors in `tests/spending_policy_tests.move` (admin cap of the wrong module) | fixed inside `tests/` only; the two `AdminCap` structs were not merged |
 | Source digests after the run | `sha256sum sources/*.move` | identical to §3.1 |
 
@@ -244,7 +244,19 @@ operator rule "bind by object id" is now in `README.md`, `SPECIFICATION.md` §2.
 Added `bind_identity_rejects_revoked_identity` (closes coverage gap G9). Test count 58 → 59
 (42 policy + 16 identity + 1 mock). No `sources/` file changed; digest and line count unchanged.
 
-### 6.9 HackenProof pre-mainnet note 2 (2026-12-14, branch `pre-mainnet/hackenproof-notes`)
+### 6.9 HackenProof pre-mainnet note 1 (2026-12-14, branch `pre-mainnet/hackenproof-notes`)
+
+**Not part of the audited tag `v1.0.0-audited`.** `record_spend` no longer merges the two front
+entries. Spends are grouped into buckets of `BUCKET_MS` (`DAY_MS / MAX_SPEND_ENTRIES` = 1,350,000 ms =
+22.5 min), each stamped with the bucket END, so `MAX_SPEND_ENTRIES` (64, unchanged) buckets cover one
+day. The timestamp of an amount never moves, so a busy agent is not starved by a merged entry that
+stays fresh. The over-count is at most one bucket and is fail-closed. Test count 60 → 61 (44 policy +
+16 identity + 1 mock); new test `ledger_handles_more_than_64_spends_in_a_window`, which aborts with
+`EExceedsDaily` (3) on the old merge and passes now. `spending_policy.move` is 808 lines with SHA-256
+`f4fdd223…44942ce5`. One existing test timing moved by one bucket (`total_spent_accumulates_across_windows`),
+because a spend can count up to `BUCKET_MS` longer.
+
+### 6.10 HackenProof pre-mainnet note 2 (2026-12-14, branch `pre-mainnet/hackenproof-notes`)
 
 **Not part of the audited tag `v1.0.0-audited`.** `consume_approval_proof` now re-reads the allowlist
 when `policy.whitelist_required` is set and aborts with `ERecipientNotAllowed` (4) if the proof's
@@ -286,5 +298,5 @@ remediation, 16 hours for the remediation check.
 
 ---
 
-*Document version 4.8 — describes branch `pre-mainnet/hackenproof-notes` (post-audit hardening, not part of tag `v1.0.0-audited`), aligned with the remediated `agent_firewall` package (60 tests, `sui 1.85.2`).
+*Document version 4.9 — describes branch `pre-mainnet/hackenproof-notes` (post-audit hardening, not part of tag `v1.0.0-audited`), aligned with the remediated `agent_firewall` package (61 tests, `sui 1.85.2`).
 Revision 1.4 described `truslay_contracts` at `2309caf` with 23 tests.*

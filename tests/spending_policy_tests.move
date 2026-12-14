@@ -888,8 +888,9 @@ module agent_firewall::spending_policy_tests {
             );
             test_scenario::return_shared(policy);
         };
-        // One day and 1 ms later: the first spend is outside the window.
-        clock::set_for_testing(&mut clock, MS_PER_DAY + 1);
+        // One day and one bucket later: the first spend is outside the window.
+        // The bucket is stamped with its end, so it can count up to `BUCKET_MS` longer.
+        clock::set_for_testing(&mut clock, MS_PER_DAY + 1_350_000);
         scenario.next_tx(AGENT);
         {
             let mut policy = take_policy(&scenario);
@@ -899,7 +900,7 @@ module agent_firewall::spending_policy_tests {
             test_scenario::return_shared(policy);
         };
         // Total is now 2^64. Before the widening, this third spend aborted.
-        let third = 2 * (MS_PER_DAY + 1);
+        let third = 3 * MS_PER_DAY;
         clock::set_for_testing(&mut clock, third);
         scenario.next_tx(AGENT);
         {
@@ -1158,6 +1159,56 @@ module agent_firewall::spending_policy_tests {
             test_scenario::return_shared(policy_a);
             test_scenario::return_shared(policy_b);
         };
+        scenario.end();
+    }
+
+    // ===== Regression: HackenProof pre-mainnet note 1 =====
+
+    /// NOTE 1: a high-frequency agent must not be starved by ledger merging.
+    /// 100 spends of 10 in 100 minutes fill `max_daily` (1000). With the old
+    /// merge, one aggregate entry kept the old amounts counted and blocked the
+    /// agent for a full 24 h. With time buckets the amounts leave the window on
+    /// schedule, so the agent can spend again.
+    #[test]
+    fun ledger_handles_more_than_64_spends_in_a_window() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        setup(&mut scenario, 10, 1000, false);
+        let mut clock = clock::create_for_testing(scenario.ctx());
+        let mut i = 0;
+        while (i < 100) {
+            // One spend per minute; time only moves forward.
+            clock::increment_for_testing(&mut clock, 60_000);
+            scenario.next_tx(AGENT);
+            {
+                let mut policy = take_policy(&scenario);
+                // Every spend must pass: 100 x 10 = 1000 = max_daily.
+                spending_policy::check_and_update(
+                    &mut policy, 10, RECIPIENT, &clock, scenario.ctx(),
+                );
+                test_scenario::return_shared(policy);
+            };
+            i = i + 1;
+        };
+        scenario.next_tx(AGENT);
+        {
+            let policy = take_policy(&scenario);
+            assert!(spending_policy::window_spent(&policy) == 1000, 800);
+            test_scenario::return_shared(policy);
+        };
+        // 24 h 30 min after the first spend: the oldest buckets left the window.
+        clock::increment_for_testing(&mut clock, MS_PER_DAY + 30 * 60_000 - 100 * 60_000);
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            // The spend rolls the window first, then checks the budget. It must
+            // succeed: only 780 of the 1000 is still inside the window.
+            spending_policy::check_and_update(
+                &mut policy, 10, RECIPIENT, &clock, scenario.ctx(),
+            );
+            assert!(spending_policy::window_spent(&policy) == 790, 801);
+            test_scenario::return_shared(policy);
+        };
+        clock::destroy_for_testing(clock);
         scenario.end();
     }
 

@@ -79,7 +79,7 @@ Two paths, chosen by the integration:
 
 ### Step 6 — The daily budget rolls
 
-The daily budget does not reset at midnight. Every spend is stored with its timestamp and counts for a full 24 hours. The budget is the sum of the spends inside the last 24 hours, so no group of payments less than 24 hours apart can exceed the daily amount.
+The daily budget does not reset at midnight. Every spend is stored with its time and counts for a full 24 hours. The budget is the sum of the spends inside the last 24 hours, so no group of payments less than 24 hours apart can exceed the daily amount. Spends are grouped into 22.5-minute buckets and each bucket is stamped with its end, so a payment can count for up to 22.5 minutes longer than 24 hours. That is deliberate and safe: it can block a payment, it can never allow one that the exact rule would block. A busy agent that spends more than 64 times a day is not starved by this grouping.
 
 ### Step 7 — The company can pause or shut an agent down
 
@@ -112,7 +112,7 @@ Only the admin cap can clear an admin pause; the owner path aborts with `EPaused
 | **Amounts** | Whole numbers of the smallest unit of USDC (one USDC = 1,000,000 units). Rounding happens before the request reaches the contract. |
 | **Public record** | Registration, revocation, policy creation, allowlist changes, approvals and proof issuance are all public events, readable by anyone. No amounts, balances or payees are secret. |
 
-**Window type:** the daily budget uses a rolling 24-hour window. Every payment counts for 24 hours from its own timestamp and then stops counting. There is no fixed window and no reset time; the limit is recalculated on every check from the stored payments (TRSLSCA-8 option 2, sliding window).
+**Window type:** the daily budget uses a rolling 24-hour window. Every payment counts for 24 hours from its own timestamp and then stops counting. There is no fixed window and no reset time; the limit is recalculated on every check from the stored payments (TRSLSCA-8 option 2, sliding window). Payments are grouped into 22.5-minute buckets, so the list stays bounded at 64 entries without merging old amounts into a fresher timestamp.
 
 ---
 
@@ -227,4 +227,4 @@ None of this is hidden in the code: every gap above is the absence of a feature 
 
 ---
 
-*Document version 2.7 — describes branch `pre-mainnet/hackenproof-notes` (post-audit hardening, not part of tag `v1.0.0-audited`), aligned with the remediated `remediation/hackenproof-2026` branch at its tip: two authorization paths, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle USDC settlement, rolling 24 h budget, the note 2 allowlist re-check at consume, 60 tests verified with `sui 1.85.2`. Supersedes rev. 1.2, which described `truslay_contracts` and `evaluate_transfer`. Prepared for HackenProof Contract No. 23112026/01.*
+*Document version 2.8 — describes branch `pre-mainnet/hackenproof-notes` (post-audit hardening, not part of tag `v1.0.0-audited`), aligned with the remediated `remediation/hackenproof-2026` branch at its tip: two authorization paths, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle USDC settlement, rolling 24 h budget, the note 2 allowlist re-check at consume, time-bucketed ledger (note 1), 61 tests verified with `sui 1.85.2`. Supersedes rev. 1.2, which described `truslay_contracts` and `evaluate_transfer`. Prepared for HackenProof Contract No. 23112026/01.*

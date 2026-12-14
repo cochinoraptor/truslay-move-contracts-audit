@@ -6,8 +6,8 @@ Scope: Truslay Move contracts (`agent_firewall`)
 
 All 10 findings are resolved. At tag `v1.0.0-audited` (`b51150c`) the test suite has 59
 tests, and all 59 pass. Branch `pre-mainnet/hackenproof-notes` (post-audit hardening, **not** part
-of the audited tag) adds the HackenProof pre-mainnet note 2 allowlist re-check at consume and runs
-60 tests. The other artifacts (README, SPECIFICATION, BUSINESS_LOGIC, DELIVERY_CHECKLIST, docs/)
+of the audited tag) adds the HackenProof pre-mainnet note 1 (time-bucketed ledger) and note 2
+(allowlist re-check at consume), and runs 61 tests. The other artifacts (README, SPECIFICATION, BUSINESS_LOGIC, DELIVERY_CHECKLIST, docs/)
 describe this same remediated code.
 
 ## Fixes
@@ -67,8 +67,8 @@ describe this same remediated code.
 
 `sui move test` → `Test result: OK. Total tests: 59; passed: 59; failed: 0`
 
-On branch `pre-mainnet/hackenproof-notes` (note 2 added): `Test result: OK. Total tests: 60;
-passed: 60; failed: 0` (43 policy + 16 identity + 1 mock).
+On branch `pre-mainnet/hackenproof-notes` (note 2 added): `Test result: OK. Total tests: 61;
+passed: 61; failed: 0` (44 policy + 16 identity + 1 mock).
 
 Regression tests: `owner_cannot_overwrite_admin_pause`, `owner_cannot_lift_admin_pause`
 (TRSLSCA-3), `proof_validity_above_cap_aborts`, `proof_validity_zero_aborts`,
