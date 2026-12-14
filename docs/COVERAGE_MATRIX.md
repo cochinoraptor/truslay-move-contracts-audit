@@ -170,4 +170,4 @@ The window is rolling, not fixed. `roll_window` stores each spend with its times
 | TRSLSCA-7 | `total_spent` is `u128`; guard and `ESpendOverflow` removed | `total_spent_widens_past_u64_max`, `total_spent_accumulates_across_windows` |
 | TRSLSCA-8 | Rolling 24 h ledger | `window_boundary_does_not_double_budget`, `window_prorated_carry_bypass_aborts`, `window_reopens_after_two_days` |
 | TRSLSCA-9 | Binding owner check, one-way binding, revoked identity refused | `bind_identity_rejects_foreign_owner`, `bind_identity_rejects_second_identity`, `bind_identity_rejects_revoked_identity` |
-| TRSLSCA-10 | Mock handles frozen | `init_freezes_metadata_and_treasury` |
+| TRSLSCA-10 | Mock handles frozen (locked); burn not available in this framework revision | `init_freezes_metadata_and_treasury` |

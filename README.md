@@ -10,7 +10,7 @@ the HackenProof Preliminary Report; see [`REMEDIATION_SUMMARY.md`](REMEDIATION_S
 |---|---|---|
 | `sources/agent_identity.move` | 354 | `AgentRegistry`, `AgentIdentity` (shared): registration, metadata, reputation, one-way revocation, `AdminCap` |
 | `sources/spending_policy.move` | 796 | `SpendingPolicy<T>` (shared) and `ApprovalProof`: per-tx / 24 h limits, allowlist, pause/revoke with admin-pause latch, atomic check, proof lifecycle |
-| `sources/mock_usdc.move` | 55 | **Test fixture only** (`MOCK_USDC` one-time witness + `mint`). Out of audit scope. |
+| `sources/mock_usdc.move` | 55 | **Test fixture only** (`MOCK_USDC` one-time witness + `mint`). Out of audit scope. `mock_usdc` is a test-only module: `init` freezes `CoinMetadata` and `TreasuryCap` (the cap is locked, not burned), so no one can change the metadata or mint after deployment. Do not use this module in production. |
 
 Only the two modules above are in scope. Everything else — the manifest, the tests and the
 documentation — exists to support the review.

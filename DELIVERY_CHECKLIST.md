@@ -243,6 +243,17 @@ operator rule "bind by object id" is now in `README.md`, `SPECIFICATION.md` §2.
 Added `bind_identity_rejects_revoked_identity` (closes coverage gap G9). Test count 58 → 59
 (42 policy + 16 identity + 1 mock). No `sources/` file changed; digest and line count unchanged.
 
+### 6.8 TRSLSCA-10 verification (2026-12-14)
+
+No code change. `mock_usdc` already implements the report's second option: `init` freezes
+`CoinMetadata` and `TreasuryCap`. A frozen cap is locked, because `coin::mint` needs
+`&mut TreasuryCap` and no mutable reference can exist after `init`. The burn option does not apply:
+`coin::destroy_treasury_cap` is absent from this framework revision (pinned at `25e8dad`), and
+`TreasuryCap` has no `drop`. The @0x0 black-hole transfer was rejected: the freeze is stronger. The
+documentation now carries the test-only warning: `mock_usdc` is a test-only module, do not use it in
+production. Test count stays 59; `sources/` and `tests/` are unchanged (`mock_usdc.move` 55 lines,
+SHA-256 `7560c890…f245bf88`).
+
 ### 6.2 Original rewrite (2026-12-04)
 
 Rewrote the documentation for the `agent_firewall` state: package rename, `check_and_update` /
@@ -264,5 +275,5 @@ remediation, 16 hours for the remediation check.
 
 ---
 
-*Document version 4.6 — aligned with the remediated `agent_firewall` package (59 tests, `sui 1.85.2`).
+*Document version 4.7 — aligned with the remediated `agent_firewall` package (59 tests, `sui 1.85.2`).
 Revision 1.4 described `truslay_contracts` at `2309caf` with 23 tests.*
