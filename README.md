@@ -78,8 +78,8 @@ same dependency tree on any machine even though `Move.toml` names the `framework
 │   ├── spending_policy.move  # in scope
 │   └── mock_usdc.move        # test fixture, out of scope
 ├── tests/
-│   ├── agent_identity_tests.move    # 13 tests
-│   ├── spending_policy_tests.move   # 41 tests (incl. remediation and boundary cases)
+│   ├── agent_identity_tests.move    # 16 tests
+│   ├── spending_policy_tests.move   # 42 tests (incl. remediation and boundary cases)
 │   └── mock_usdc_tests.move         # 1 test
 ├── docs/
 │   ├── TEST_REPORT.md        # verbatim build and test output

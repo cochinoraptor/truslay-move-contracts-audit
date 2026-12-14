@@ -152,7 +152,7 @@ The window is rolling, not fixed. `roll_window` stores each spend with its times
   the sender check on `record_action` (TRSLSCA-5), the `u128` lifetime total (TRSLSCA-7), the rolling window
   and its boundary bypass (TRSLSCA-8), binding checks (TRSLSCA-9) and the frozen mock handles
   (TRSLSCA-10).
-- **Open gaps**: G1–G4, G8 and G10, plus W-1. G5, G6 and G9 are closed. None is a security hole in the shipped
+- **Open gaps**: G1–G4, G7, G8 and G10, plus W-1. G5, G6 and G9 are closed. None is a security hole in the shipped
   code path, but each is an untested branch a reviewer should read line by line.
 - **Two classes are excluded by construction** (reentrancy, signature replay) and two by the absence
   of a network (contention, settlement).

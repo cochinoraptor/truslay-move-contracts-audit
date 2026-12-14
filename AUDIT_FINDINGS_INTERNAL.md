@@ -184,7 +184,7 @@ mainnet: move both caps to a multisig, decide the upgrade policy, and publish th
 
 ## 4. Test coverage gaps that belong to this register
 
-The suite is 58/58 green, but nine branches are still untested; the list with suggested tests is the
+The suite is 59/59 green, but eight branches are still untested; the list with suggested tests is the
 G1–G10 register in [`docs/COVERAGE_MATRIX.md`](docs/COVERAGE_MATRIX.md) §7 (G6 is closed). The
 highest-value two: `remove_recipient` (G1) and `MAX_RECIPIENTS` (G2).
 The ledger merge at 64 entries is gap W-1 in the same file.

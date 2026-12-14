@@ -33,8 +33,8 @@ CLI 1.85.2 (`sui 1.85.2-e36218779b8c`).
       access-control matrix, capability model, shared objects and sponsored transactions, Circle USDC
       architecture, gas, upgradeability, dependencies, build/version, worked example, known
       limitations, verification record.
-- [x] **Unit tests included and passing** — `tests/spending_policy_tests.move` (41 tests),
-      `tests/agent_identity_tests.move` (13 tests) and `tests/mock_usdc_tests.move` (1 test),
+- [x] **Unit tests included and passing** — `tests/spending_policy_tests.move` (42 tests),
+      `tests/agent_identity_tests.move` (16 tests) and `tests/mock_usdc_tests.move` (1 test),
       **59 in total**, written against `sui::test_scenario` + `#[test_only]` clock helpers;
       **59 passed, 0 failed** with `sui 1.85.2-e36218779b8c` (§3.2, `docs/TEST_REPORT.md`).
 - [x] **`BUSINESS_LOGIC.md` in plain language (rev. 2.1)** — user flow, business rules, three worked
@@ -64,12 +64,12 @@ CLI 1.85.2 (`sui 1.85.2-e36218779b8c`).
 | `sources/agent_identity.move` | Registry, identity, metadata, reputation, revocation, `AdminCap` (354 lines) | in scope |
 | `sources/spending_policy.move` | Policy, limits, rolling window, allowlist, pause/revoke, atomic check, `ApprovalProof` (796 lines) | in scope |
 | `sources/mock_usdc.move` | `MOCK_USDC` test currency (55 lines) | test fixture, out of scope |
-| `tests/agent_identity_tests.move` | Identity unit tests (13) | supporting evidence |
-| `tests/spending_policy_tests.move` | Policy unit tests (40, incl. remediation and boundary cases) | supporting evidence |
+| `tests/agent_identity_tests.move` | Identity unit tests (16) | supporting evidence |
+| `tests/spending_policy_tests.move` | Policy unit tests (42, incl. remediation and boundary cases) | supporting evidence |
 | `tests/mock_usdc_tests.move` | Freeze test for the mock currency (1) | supporting evidence |
-| `SPECIFICATION.md` | Technical specification | rev. 4.1 |
-| `BUSINESS_LOGIC.md` | Plain-language behaviour | rev. 2.1 |
-| `DELIVERY_CHECKLIST.md` | This document | rev. 4.1 |
+| `SPECIFICATION.md` | Technical specification | rev. 4.7 |
+| `BUSINESS_LOGIC.md` | Plain-language behaviour | rev. 2.6 |
+| `DELIVERY_CHECKLIST.md` | This document | rev. 4.7 |
 | `REMEDIATION_SUMMARY.md` | The 10 HackenProof findings and their fixes | current |
 | `AUDIT_FINDINGS_INTERNAL.md` | Internal findings/status register, **not submitted** | rev. 2.1 |
 | `README.md` | Entry point: scope, digests, commands, layout | updated |

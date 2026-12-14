@@ -9,14 +9,14 @@ HackenProof Contract No. 23112026/01.
 | Host | Windows x86-64 (Git Bash) |
 | Sui CLI | `sui 1.85.2-e36218779b8c` (official `mainnet-v1.85.2` release binary) |
 | Package | `agent_firewall` (Move 2024, `edition = "2024.beta"`) |
-| Code state | branch `remediation/hackenproof-2026`, at the branch tip (TRSLSCA-1 settlement re-checks, TRSLSCA-2 atomic receipt, TRSLSCA-6 dead-code removal). The audited baseline is `main` at `3088b55` |
+| Code state | branch `remediation/hackenproof-2026`, at the branch tip (all ten TRSLSCA remediation changes, 59 tests). The audited baseline is `main` at `3088b55` |
 | Framework dependency | `rev = "framework/testnet"`, resolved to `25e8dad32548bef9386a084f45e5ef233817d81b` in `Move.lock` (environment `testnet`) |
 | Result | build: success, **exit 0** · tests: **59 passed, 0 failed**, exit 0 |
 
 **Status: all 59 tests passing — `sui move build` exit 0, `sui move test` exit 0, verified with Sui CLI
 1.85.2 (`sui 1.85.2-e36218779b8c`).**
 
-Source digests (unchanged by TRSLSCA-9, which touched only tests and docs):
+Source digests (unchanged by TRSLSCA-9 and TRSLSCA-10, which touched only tests and docs):
 
 ```
 89cb20ce9a580c8addd992ebcaa2dd14e3f13466cd9261236953aeb67c598db2 *sources/agent_identity.move   (354 lines)
