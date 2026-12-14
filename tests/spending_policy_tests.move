@@ -813,6 +813,35 @@ module agent_firewall::spending_policy_tests {
         scenario.end();
     }
 
+    /// REGRESSION TRSLSCA-4: the PDF validation steps — bind an identity, revoke
+    /// it, then call the plain gate. The gate aborts before any debit is taken.
+    #[test]
+    #[expected_failure(abort_code = 15, location = agent_firewall::spending_policy)]
+    fun check_and_update_rejects_bound_revoked_policy() {
+        let mut scenario = test_scenario::begin(ADMIN);
+        let _agent_id = setup_bound(&mut scenario, 100, 1000);
+        {
+            let mut identity: AgentIdentity = scenario.take_shared();
+            let admin = agent_identity::mint_admin_for_testing(scenario.ctx());
+            let clock = clock::create_for_testing(scenario.ctx());
+            agent_identity::revoke_agent(&admin, &mut identity, &clock);
+            test_scenario::return_shared(identity);
+            sui::transfer::public_transfer(admin, ADMIN);
+            clock::destroy_for_testing(clock);
+        };
+        scenario.next_tx(AGENT);
+        {
+            let mut policy = take_policy(&scenario);
+            let clock = clock::create_for_testing(scenario.ctx());
+            spending_policy::check_and_update(
+                &mut policy, 10, RECIPIENT, &clock, scenario.ctx(),
+            );
+            clock::destroy_for_testing(clock);
+            test_scenario::return_shared(policy);
+        };
+        scenario.end();
+    }
+
     // ===== Regression: TRSLSCA-7 overflow guard =====
 
     /// REGRESSION TRSLSCA-7: a `total_spent` that cannot absorb the amount aborts

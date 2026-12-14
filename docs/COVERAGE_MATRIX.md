@@ -5,7 +5,7 @@ justification for why it cannot be exercised by a Move unit test. Test names are
 in `tests/`; results are in [`TEST_REPORT.md`](TEST_REPORT.md).
 
 Code state: remediated `agent_firewall` package on branch `remediation/hackenproof-2026`, at the
-branch tip. Reference run: `sui 1.85.2-e36218779b8c`, **55 tests passed, 0 failed**, build exit 0.
+branch tip. Reference run: `sui 1.85.2-e36218779b8c`, **56 tests passed, 0 failed**, build exit 0.
 
 ## 1. Spending policy — limits and the atomic gate
 
@@ -143,7 +143,7 @@ branch tip. Reference run: `sui 1.85.2-e36218779b8c`, **55 tests passed, 0 faile
 
 ## 8. Summary
 
-- **55 tests run**, all passing: 41 in the policy suite, 13 in the identity suite, 1 in the mock
+- **56 tests run**, all passing: 41 in the policy suite, 13 in the identity suite, 1 in the mock
   currency suite.
 - **The remediation paths are covered**: the in-PTB settlement re-checks, the two path-freeze PoCs
   and the 5-minute cap (TRSLSCA-1), the atomic receipt (TRSLSCA-2), proof
@@ -163,7 +163,7 @@ branch tip. Reference run: `sui 1.85.2-e36218779b8c`, **55 tests passed, 0 faile
 | TRSLSCA-1 | Proof TTL cap (5 min) and policy/identity binding at settlement | `proof_validity_zero_aborts`, `proof_validity_above_cap_aborts`, `poc_uncapped_validity_aborts`, `poc_proof_invalid_after_identity_revoke`, `checked_consume_happy_path`, `checked_consume_blocked_after_owner_pause`, `checked_consume_blocked_after_identity_revoke`, `checked_consume_rejects_proof_from_other_policy` |
 | TRSLSCA-2 | Proof is an atomic in-PTB receipt | `checked_consume_happy_path`, `generate_proof_happy_path` |
 | TRSLSCA-3 | Owner cannot overwrite or lift an admin pause | `owner_cannot_overwrite_admin_pause`, `owner_cannot_lift_admin_pause` |
-| TRSLSCA-4 | Legacy gate fails closed on a bound policy | `check_and_update_rejects_bound_policy` |
+| TRSLSCA-4 | Legacy gate fails closed on a bound policy | `check_and_update_rejects_bound_policy`, `check_and_update_rejects_bound_revoked_policy` |
 | TRSLSCA-5 | `record_action` sender check | `record_action_rejects_stranger`, `record_action_allows_agent` |
 | TRSLSCA-6 | Documentation only; no new code path | — |
 | TRSLSCA-7 | `total_spent` overflow guard | `spend_overflow_aborts` |

@@ -54,7 +54,7 @@ sui move build
 sui move test
 ```
 
-Expected result: build exit 0 (linter warnings only, no errors) and **55 unit tests passing,
+Expected result: build exit 0 (linter warnings only, no errors) and **56 unit tests passing,
 0 failed**. The verbatim output of the reference run is in
 [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md).
 

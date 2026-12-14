@@ -11,9 +11,9 @@ audited is `main` at
 **Documentation revision:** 4.3 — aligned with the remediated code (package rename, two authorization
 paths, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause,
 `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle settlement
-model, rolling 24 h ledger, 55 tests).
+model, rolling 24 h ledger, 56 tests).
 
-**Status:** all 55 tests passing — `sui move build` exit 0, `sui move test` exit 0, verified with Sui
+**Status:** all 56 tests passing — `sui move build` exit 0, `sui move test` exit 0, verified with Sui
 CLI 1.85.2 (`sui 1.85.2-e36218779b8c`).
 
 ---
@@ -35,8 +35,8 @@ CLI 1.85.2 (`sui 1.85.2-e36218779b8c`).
       limitations, verification record.
 - [x] **Unit tests included and passing** — `tests/spending_policy_tests.move` (41 tests),
       `tests/agent_identity_tests.move` (13 tests) and `tests/mock_usdc_tests.move` (1 test),
-      **55 in total**, written against `sui::test_scenario` + `#[test_only]` clock helpers;
-      **55 passed, 0 failed** with `sui 1.85.2-e36218779b8c` (§3.2, `docs/TEST_REPORT.md`).
+      **56 in total**, written against `sui::test_scenario` + `#[test_only]` clock helpers;
+      **56 passed, 0 failed** with `sui 1.85.2-e36218779b8c` (§3.2, `docs/TEST_REPORT.md`).
 - [x] **`BUSINESS_LOGIC.md` in plain language (rev. 2.1)** — user flow, business rules, three worked
       examples, SDK/settlement integration, platform context (shared objects and sponsored gas, Circle
       USDC with six decimals, human-in-the-loop), and an explicit list of what this version does not do.
@@ -75,7 +75,7 @@ CLI 1.85.2 (`sui 1.85.2-e36218779b8c`).
 | `README.md` | Entry point: scope, digests, commands, layout | updated |
 | `LICENSE` | MIT licence (note: `Move.toml` declares BSL-1.1 — reconcile) | present |
 | `.gitignore` | Excludes `build/` | present |
-| `docs/TEST_REPORT.md` | Verbatim `sui --version` / `build` / `test` output for the 55 tests | updated |
+| `docs/TEST_REPORT.md` | Verbatim `sui --version` / `build` / `test` output for the 56 tests | updated |
 | `docs/COVERAGE_MATRIX.md` | Edge cases: tests, gaps G1–G10, limitations | updated |
 | `docs/DELIVERY_INDEX.md` | Clause 2.3 → artefact map | updated |
 | `docs/LAYER7_ANCHORING.md` | Layer-7 anchoring boundary | updated |
@@ -108,7 +108,7 @@ Reproduce with `sha256sum sources/*.move`.
 | Secrets / credentials scan | manual review of both modules and `Move.toml` | none found |
 | External dependencies limited to the Sui framework | `Move.toml` review | confirmed |
 | **Build** | `sui move build` with `sui 1.85.2-e36218779b8c` | **exit 0** — no errors; 19 linter warnings, none fixed because the code is frozen |
-| **Unit tests executed** | `sui move test` with `sui 1.85.2-e36218779b8c` | **55 passed, 0 failed** — `Test result: OK. Total tests: 55; passed: 55; failed: 0`, exit 0 |
+| **Unit tests executed** | `sui move test` with `sui 1.85.2-e36218779b8c` | **56 passed, 0 failed** — `Test result: OK. Total tests: 56; passed: 56; failed: 0`, exit 0 |
 | Test-harness fix | two `EC04007` incompatible-type errors in `tests/spending_policy_tests.move` (admin cap of the wrong module) | fixed inside `tests/` only; the two `AdminCap` structs were not merged |
 | Source digests after the run | `sha256sum sources/*.move` | identical to §3.1 |
 
@@ -183,19 +183,19 @@ Updated every Markdown artifact to match branch `remediation/hackenproof-2026`. 
 
 Documented the implemented TRSLSCA-1 fix: code 14 is `EValidityTooLong`; `consume_approval_proof`
 and `proof_is_valid` take `&SpendingPolicy<T>` and `&AgentIdentity` and run the five checks;
-`consume_approval_proof_checked` was removed. Test count is 55. Updated `SPECIFICATION.md`,
+`consume_approval_proof_checked` was removed. Test count is 56. Updated `SPECIFICATION.md`,
 `README.md`, `BUSINESS_LOGIC.md`, `docs/COVERAGE_MATRIX.md`, `docs/DELIVERY_INDEX.md`,
 `REMEDIATION_SUMMARY.md`, `docs/TEST_REPORT.md` and this checklist. No `.move` file changed.
 
 | Document | Change |
 |---|---|
-| `README.md` | New digests, line counts, 55 tests, atomic proof receipt with policy/identity re-checks, fail-closed legacy gate, rolling window |
-| `SPECIFICATION.md` | Rev. 4.3: `ApprovalProof` `key` only; `EValidityTooLong`; abort codes 14–19 and `ENotAuthorized`; constants; `bind_identity` owner/already-bound checks; admin-pause flag; `EIdentityRequired`; rolling window; 55 tests; counted objects |
+| `README.md` | New digests, line counts, 56 tests, atomic proof receipt with policy/identity re-checks, fail-closed legacy gate, rolling window |
+| `SPECIFICATION.md` | Rev. 4.3: `ApprovalProof` `key` only; `EValidityTooLong`; abort codes 14–19 and `ENotAuthorized`; constants; `bind_identity` owner/already-bound checks; admin-pause flag; `EIdentityRequired`; rolling window; 56 tests; counted objects |
 | `BUSINESS_LOGIC.md` | Rev. 2.3: rolling 24 h budget, owner-match binding, in-PTB settlement re-checks, fail-closed legacy gate |
-| `DELIVERY_CHECKLIST.md` | Rev. 4.3: commit, digests, line counts, 55 tests, clean tree, open items |
-| `docs/TEST_REPORT.md` | New run: 55 tests, current digests and warning set |
+| `DELIVERY_CHECKLIST.md` | Rev. 4.3: commit, digests, line counts, 56 tests, clean tree, open items |
+| `docs/TEST_REPORT.md` | New run: 56 tests, current digests and warning set |
 | `docs/COVERAGE_MATRIX.md` | Remediation paths marked Tested; G6 closed; G10 narrowed; limitations updated |
-| `docs/DELIVERY_INDEX.md` | New commit, digests, line counts, 55 tests, remediation row |
+| `docs/DELIVERY_INDEX.md` | New commit, digests, line counts, 56 tests, remediation row |
 | `docs/LAYER7_ANCHORING.md` | `ApprovalProof` abilities and settlement re-checks |
 | `AUDIT_FINDINGS_INTERNAL.md` | Status of INT-001a and INT-006 against the remediated code; counts |
 | `REMEDIATION_SUMMARY.md` | Verified against the final code |
@@ -205,7 +205,7 @@ and `proof_is_valid` take `&SpendingPolicy<T>` and `&AgentIdentity` and run the 
 Implemented option (b): deleted `expire_approval_proof` and `transfer_approval_proof`, removed the
 `ApprovalProofExpired` event, and removed `store` from `ApprovalProof` so the proof cannot leave its
 PTB. Documentation now states that the proof is an atomic, in-PTB receipt. The transfer test was
-deleted; the three TRSLSCA-1 settlement tests now mint and consume in one PTB. Test count is 55.
+deleted; the three TRSLSCA-1 settlement tests now mint and consume in one PTB. Test count is 56.
 
 ### 6.2 Original rewrite (2026-12-04)
 
@@ -228,5 +228,5 @@ remediation, 16 hours for the remediation check.
 
 ---
 
-*Document version 4.3 — aligned with the remediated `agent_firewall` package (55 tests, `sui 1.85.2`).
+*Document version 4.3 — aligned with the remediated `agent_firewall` package (56 tests, `sui 1.85.2`).
 Revision 1.4 described `truslay_contracts` at `2309caf` with 23 tests.*

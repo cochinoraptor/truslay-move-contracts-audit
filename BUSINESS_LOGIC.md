@@ -225,4 +225,4 @@ None of this is hidden in the code: every gap above is the absence of a feature 
 
 ---
 
-*Document version 2.3 — aligned with the remediated `remediation/hackenproof-2026` branch at its tip: two authorization paths, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle USDC settlement, rolling 24 h budget, 55 tests verified with `sui 1.85.2`. Supersedes rev. 1.2, which described `truslay_contracts` and `evaluate_transfer`. Prepared for HackenProof Contract No. 23112026/01.*
+*Document version 2.3 — aligned with the remediated `remediation/hackenproof-2026` branch at its tip: two authorization paths, the atomic in-PTB `ApprovalProof` receipt with policy/identity re-checks, pause/unpause, `bind_identity`, `remove_recipient`, shared objects and sponsored transactions, Circle USDC settlement, rolling 24 h budget, 56 tests verified with `sui 1.85.2`. Supersedes rev. 1.2, which described `truslay_contracts` and `evaluate_transfer`. Prepared for HackenProof Contract No. 23112026/01.*

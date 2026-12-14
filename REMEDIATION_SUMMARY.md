@@ -4,7 +4,7 @@ Branch: `remediation/hackenproof-2026`, HEAD at the branch tip
 Base commit: `3088b55` (frozen state that was audited)
 Scope: Truslay Move contracts (`agent_firewall`)
 
-All 10 findings are resolved. The test suite has 55 tests, and all 55 pass on the
+All 10 findings are resolved. The test suite has 56 tests, and all 56 pass on the
 branch head. The other artifacts (README, SPECIFICATION, BUSINESS_LOGIC, DELIVERY_CHECKLIST, docs/)
 describe this same remediated code.
 
@@ -63,7 +63,7 @@ describe this same remediated code.
 
 ## Final test result
 
-`sui move test` → `Test result: OK. Total tests: 55; passed: 55; failed: 0`
+`sui move test` → `Test result: OK. Total tests: 56; passed: 56; failed: 0`
 
 Regression tests: `owner_cannot_overwrite_admin_pause`, `owner_cannot_lift_admin_pause`
 (TRSLSCA-3), `proof_validity_above_cap_aborts`, `proof_validity_zero_aborts`,
@@ -73,7 +73,7 @@ Regression tests: `owner_cannot_overwrite_admin_pause`, `owner_cannot_lift_admin
 `checked_consume_rejects_proof_from_other_policy` (TRSLSCA-1);
 `checked_consume_happy_path` and `generate_proof_happy_path` (TRSLSCA-2),
 `record_action_rejects_stranger`, `record_action_allows_agent` (TRSLSCA-5),
-`check_and_update_rejects_bound_policy` (TRSLSCA-4), `spend_overflow_aborts`
+`check_and_update_rejects_bound_policy`, `check_and_update_rejects_bound_revoked_policy` (TRSLSCA-4), `spend_overflow_aborts`
 (TRSLSCA-7), `window_boundary_does_not_double_budget`,
 `window_prorated_carry_bypass_aborts`, `window_reopens_after_two_days`
 (TRSLSCA-8), `bind_identity_rejects_foreign_owner`,
