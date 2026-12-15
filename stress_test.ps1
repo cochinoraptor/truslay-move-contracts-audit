@@ -113,6 +113,8 @@ function Get-AbortCode {
     if ($m.Success) { return [int]$m.Groups[1].Value }
     $m = [regex]::Match($Text, 'abort code[:\s]+(\d+)')
     if ($m.Success) { return [int]$m.Groups[1].Value }
+    $m = [regex]::Match($Text, 'with code\s+(\d+)')
+    if ($m.Success) { return [int]$m.Groups[1].Value }
     return -1
 }
 
@@ -249,11 +251,11 @@ if (-not $policyId) {
 }
 Write-Host "  SpendingPolicy created: $policyId" -ForegroundColor Green
 
-# --- A3. bind_identity<MOCK_USDC> (real signature: admin cap, policy, identity; no clock) ---
+# --- A3. bind_identity<MOCK_USDC> (real signature: spending_policy AdminCap, policy, identity; no clock) ---
 Write-Host "[Setup 3/3] bind_identity ..."
 $r = Invoke-SuiCall -CallArgs (@('client', 'call', '--package', $Config.PackageId, '--module', 'spending_policy', '--function', 'bind_identity') +
     @('--type-args', $Config.MockUsdcType) +
-    @('--args', $Config.IdentityAdminCap, $policyId, $identityId) + $gasArgs)
+    @('--args', $Config.PolicyAdminCap, $policyId, $identityId) + $gasArgs)
 if (-not $r.Success) {
     Write-Host "ERROR: bind_identity failed: $($r.ErrorText)" -ForegroundColor Red
     exit 1
