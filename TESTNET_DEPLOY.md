@@ -269,3 +269,29 @@ follow this guide again from §3 and record the new ids.
 
 *Document version 1.0 — branch `pre-mainnet/hackenproof-notes` (post-audit hardening, not part of
 tag `v1.0.0-audited`). No `.move` file changed. Contract No. 23112026/01.*
+
+---
+
+## 7. Deployment Record (Testnet — Dec 15, 2026)
+
+**Status:** ✅ Success  
+**Epoch:** 1314  
+**Network:** `testnet`  
+**Transaction Digest:** `C4h2migWySWYDRCq2GBHMtSFhrDATySByk3GL9Z586b4`  
+**Explorer URL:** https://suiexplorer.com/txblock/C4h2migWySWYDRCq2GBHMtSFhrDATySByk3GL9Z586b4?network=testnet  
+
+| Item | ID |
+|---|---|
+| Package ID | `0xa199ecd00bba9286d9d5d0d63c75e161e8834c22a868a71439f9051257f2a60e` |
+| `spending_policy::AdminCap` | `0x1b01f952526a503407feb609faf4e023833346cfb333fe8bf81db62e83753eec` |
+| `agent_identity::AdminCap` | `0x925d82f9a8647c33ed0770b09171e28be086f0af73d46b78a08c3be1e85ee2c1` |
+| `AgentRegistry` (Shared) | `0xa47e18254f3b5ec6a03a64fa1694ac51a02dfe706f3fb56ab3b0f83de855fe80` |
+| `UpgradeCap` | `0x10d41a1a2d85fd7b0eacc946a5dcbc94ab142efe102a531c19794ef846c4396f` |
+| Publisher Address | `0x6faab1a1e567ccd7af8e2e2b28fe27c6fc0ba177b92904e639ca2511f1f103b6` |
+
+**Gas used:** 1,136,066,800 MIST (~1.136 SUI)  
+- Storage Cost: 85,066,800 MIST  
+- Computation Cost: 1,051,000,000 MIST  
+- Storage Rebate: 0 MIST  
+
+> **⚠️ WARNING:** These IDs are valid ONLY on Testnet. Do NOT reuse them on Mainnet. Mainnet will have a new Package ID and new AdminCap objects.
